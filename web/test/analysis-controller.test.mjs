@@ -25,7 +25,7 @@ test('book position keys retain legal en passant and remove ghost or pinned capt
   assert.equal(normalized('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1')[2],'KQkq');
 });
 
-test('notation is an inline mainline and introduces structure only for real siblings', async () => {
+test('notation is a clean two-column mainline table and introduces variation drawers only for real siblings', async () => {
   const [controller, style] = await Promise.all([
     readFile(controllerUrl, 'utf8'),
     readFile(styleUrl, 'utf8')
@@ -41,18 +41,23 @@ test('notation is an inline mainline and introduces structure only for real sibl
   const render = new Function('safe', 'cursor', `${source}; return renderMoves;`)(String, nf3);
   const mainline = render(root);
   assert.doesNotMatch(mainline, /class="variations"/);
-  assert.match(mainline, />1\.<\/span>e4/);
-  assert.match(mainline, />e5<\/button>/);
+  assert.match(mainline, /class="ply-row"/);
+  assert.match(mainline, /<span class="ply-num">1<\/span>/);
+  assert.match(mainline, /data-node="1">e4<\/button>/);
+  assert.match(mainline, /data-node="2">e5<\/button>/);
   assert.doesNotMatch(mainline, /1\.\.\./);
-  assert.match(mainline, />2\.<\/span>Nf3/);
+  assert.match(mainline, /<span class="ply-num">2<\/span>/);
+  assert.match(mainline, /data-node="3">Nf3<\/button>/);
 
   const c5 = { id:4, color:'b', number:1, san:'c5', children:[] };
   e4.children = [e5, c5];
   const branches = render(root);
-  assert.equal((branches.match(/class="variation"/g) || []).length, 2);
-  assert.equal((branches.match(/1\.\.\./g) || []).length, 2);
+  assert.equal((branches.match(/class="variation"/g) || []).length, 1);
+  assert.equal((branches.match(/1\.\.\./g) || []).length, 1);
+  assert.match(branches, /data-node="2">e5<\/button>/);
+  assert.match(branches, /class="variation">.*1\.\.\.<\/span>c5<\/button>/);
   assert.match(style, /\.variations\{display:block;/);
-  assert.match(style, /\.variation\{display:block\}/);
+  assert.match(style, /\.variation\{display:block;/);
 });
 
 test('controller uses the narrow native study bridge without credentials or direct network', async () => {
@@ -137,7 +142,9 @@ test('forward navigation is canonical and Return to mainline finds the nearest b
   assert.doesNotMatch(controller, /cursor\.selectedChild \|\| cursor\.children\[0\]/);
   assert.match(page, /data-action="mainline"[^>]*aria-label="Return to mainline intersection"/);
   assert.doesNotMatch(page, /data-action="size"|aria-label="Expand board"/);
-  assert.match(style, /\.actions button\.return-mainline\{[^}]*#c4a86f[^}]*border-top:2px solid #c4a86f/);
+  assert.match(style, /\.actions button\.return-mainline\{[^}]*#0a84ff[^}]*border-top:2px solid #0a84ff/);
+  assert.match(style, /--board-size:min\(100vw/);
+  assert.match(controller, /addEventListener\('selectstart'/);
 });
 
 test('real LC0 callback fixture uses White-POV score, SAN, search stats, and elapsed schema', async () => {
