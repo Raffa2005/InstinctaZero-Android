@@ -9,6 +9,16 @@
   const sfScore = document.getElementById('sf-eval');
   const wrap = document.getElementById('board-wrap');
   const arrows = document.getElementById('arrows');
+  const ghostPill = document.getElementById('ghost-pill');
+  const isEditableTarget = el => !!(el && el.closest && el.closest('input,textarea,[contenteditable="true"]'));
+  document.addEventListener('selectstart', event => { if (!isEditableTarget(event.target)) event.preventDefault(); }, true);
+  document.addEventListener('contextmenu', event => { if (!isEditableTarget(event.target)) event.preventDefault(); }, true);
+  document.addEventListener('dragstart', event => { if (!isEditableTarget(event.target)) event.preventDefault(); }, true);
+  document.addEventListener('selectionchange', () => {
+    if (isEditableTarget(document.activeElement)) return;
+    const selection = window.getSelection && window.getSelection();
+    if (selection && selection.rangeCount > 0 && !selection.isCollapsed) selection.removeAllRanges();
+  });
   wrap.classList.add('orientation-white');
   const chess = new Chess();
   const START_FEN = chess.fen();
@@ -20,7 +30,7 @@
   const BOOK_RATINGS = [1600,1800,2000,2200,2500];
   let settingsSection='Board';
   const settings = { leelaLines:0, sfLines:2, sfDepth:16, smartInput: true, nodes: 1000, arrowCount: 8, arrowMode:'best', enabled: true, showArrows: true, backend:'cpu', bookSource:'lichess', bookSpeeds:[], bookRatings:[] };
-  let tab = 'engine', panelView = null, promotionPicker = null, nodeId = 0, restoring = false, activeNavigationStop = null, analysisActive = false, bookSettingsDirty = false, persistTimer = null, variationTarget = null;
+  let tab = 'engine', panelView = null, promotionPicker = null, movePopup = null, pvPreview = null, suppressPvClick = false, nodeId = 0, restoring = false, activeNavigationStop = null, analysisActive = false, bookSettingsDirty = false, persistTimer = null, variationTarget = null;
   let studyContext = { gameId:null, initialFen:START_FEN, title:'Local analysis', subtitle:'Starting position' };
   const root = { id: 0, fen: START_FEN, san: null, move: null, number: 1, color: 'w', parent: null, children: [], selectedChild: null };
   let cursor = root;
@@ -35,8 +45,12 @@
     // variation element and its scroll position rather than rebuilding the whole tree.
     if(renderedTreeRevision===previous && !panelView && tab==='moves' && parent.children.length===1) {
       const button=panel.querySelector('[data-node="'+parent.id+'"]'), child=parent.children[0];
-      if(button && !panel.querySelector('[data-node="'+child.id+'"]')) {
-        button.insertAdjacentHTML('afterend',moveMarkup(child,false));bindMoveNode(button.nextElementSibling);renderedTreeRevision=treeRevision;
+      const nextEl=button && button.nextElementSibling;
+      if(button && !panel.querySelector('[data-node="'+child.id+'"]') && (!nextEl || !nextEl.classList.contains('variations'))) {
+        const isMain=button.classList.contains('main');
+        button.insertAdjacentHTML('afterend',moveMarkup(child,false,isMain));
+        bindMoveNode(button.nextElementSibling);
+        renderedTreeRevision=treeRevision;
       }
     }
   }
@@ -100,8 +114,21 @@
   }
   function cancelBookRequest() { if (book.requestId && native() && native().cancelAnalysis) native().cancelAnalysis(book.requestId); book.requestId = null; book.loading = false; }
   function stopEngineTransport() { if(engine.watchdog)clearTimeout(engine.watchdog);engine.watchdog=null;if(engine.timer)clearTimeout(engine.timer);engine.timer=null;if(engine.requestId && native())native().cancelAnalysis(engine.requestId);engine.requestId=null; }
-  function resetTransport() { stopFishPosition(); if (!analysisActive || document.hidden || gameLoading || editingPosition()) localFish.close(); stopEngineTransport(); cancelBookRequest(); if (engine.renderFrame != null) cancelAnimationFrame(engine.renderFrame); engine.renderFrame = null; engine.arrowsPending = false; }
+  function resetTransport() { endPvPreview(false); stopFishPosition(); if (!analysisActive || document.hidden || gameLoading || editingPosition()) localFish.close(); stopEngineTransport(); cancelBookRequest(); if (engine.renderFrame != null) cancelAnimationFrame(engine.renderFrame); engine.renderFrame = null; engine.arrowsPending = false; }
   function clearEngine(nextStatus) { if(engine.watchdog)clearTimeout(engine.watchdog);engine.watchdog=null; if (engine.timer) clearTimeout(engine.timer); engine.timer = null; if (engine.requestId && native()) native().cancelAnalysis(engine.requestId); engine.requestId = null; engine.status = nextStatus || 'idle'; engine.lastGood = null; engine.lines = []; engine.stats = null; engine.progress = null; engine.error = ''; renderArrows([]); }
+  function endPvPreview(flush = true) {
+    if (!pvPreview) return;
+    const state = pvPreview;
+    pvPreview = null;
+    if (state.holdTimer) clearTimeout(state.holdTimer);
+    state.button?.classList.remove('scrubbing');
+    state.button?.querySelectorAll('.pv-san.active').forEach(el => el.classList.remove('active'));
+    boardEl.classList.remove('ghost-preview');
+    if (ghostPill) { ghostPill.hidden = true; ghostPill.classList.remove('commit'); ghostPill.textContent = ''; }
+    sync(cursor.move ? [cursor.move.from, cursor.move.to] : null);
+    renderArrows(engine.lines);
+    if (flush && state.dirty) renderActivePanel();
+  }
   function commitMove(from, to, promotion, keepClickChoice = false) { if (loadFailed || gameLoading || editingPosition()) return;
     if(!keepClickChoice)clearClickChoice();
     const number = chess.moveNumber(), mover = chess.turn(), uci = from + to + (promotion || '');
@@ -111,6 +138,23 @@
     const child = remember(move, number, mover);
     if (projected && (!child.analysisCache || child.analysisCache.inherited)) child.analysisCache = projected;
     sync([from, to]); onPositionChanged();
+  }
+  function commitMoveSequence(uciMoves) {
+    if (loadFailed || gameLoading || editingPosition() || !uciMoves.length) return;
+    clearClickChoice();
+    let lastMove = null;
+    for (const uci of uciMoves) {
+      if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(uci)) break;
+      const number = chess.moveNumber(), mover = chess.turn();
+      const projected = projectAnalysisToChild(cursor === root ? engine.stats : cursor.analysisCache, uci, settings.nodes);
+      let move = null;
+      try { move = chess.move({ from: uci.slice(0,2), to: uci.slice(2,4), promotion: uci[4] }); } catch (_) { move = null; }
+      if (!move) break;
+      const child = remember(move, number, mover);
+      if (projected && (!child.analysisCache || child.analysisCache.inherited)) child.analysisCache = projected;
+      lastMove = [move.from, move.to];
+    }
+    if (lastMove) { sync(lastMove); onPositionChanged(); }
   }
   function choosePromotion(from, to, options, apply = promotion => commitMove(from, to, promotion)) {
     if (promotionPicker) return;
@@ -241,7 +285,7 @@
     return nodes.get(0).c;
   }
   function cursorForHistory(moves) { let node = root; for (const uci of Array.isArray(moves) ? moves : []) { const child = node.children.find(item => moveUci(item) === uci); if (!child) break; node = child; } return node; }
-  function applyStudyState(raw) { if (!raw || ![1,2].includes(raw.v) || typeof raw.initialFen !== 'string') return false; try { const tree=decodedTree(raw),probe = new Chess(raw.initialFen); const gameId = !raw.editedPosition && typeof raw.gameId === 'string' && /^[A-Za-z0-9]{8,16}$/.test(raw.gameId) ? raw.gameId : null; restoring = true; resetRoot(probe.fen({forceEnpassantSquare:true}), { gameId, editedPosition:raw.editedPosition === true, initialFen:probe.fen({forceEnpassantSquare:true}), title:String(raw.title || (gameId ? 'Completed game' : 'Local analysis')).slice(0,80), subtitle:String(raw.subtitle || 'Starting position').slice(0,120) }); rebuildTree(tree, root); root.selectedChild = mainlineChild(root); cursor = cursorForHistory(raw.cursor); if(history().length!==(raw.cursor || []).length)throw Error('Saved cursor missing');chess.load(cursor.fen); tab = ['info','moves','engine','chart','book','repertoire'].includes(raw.tab) ? raw.tab : 'engine'; wrap.classList.toggle('orientation-black', raw.black === true); wrap.classList.toggle('orientation-white', raw.black !== true); if ((raw.black === true) !== (ground.state.orientation === 'black')) ground.toggleOrientation(); wrap.classList.remove('expanded'); sync(null); restoring = false; savedRevision=raw.revision || 0;replaceSavedTree=raw.v!==2;dirtyBranches.clear();return true; } catch (_) { restoring = false; return false; } }
+  function applyStudyState(raw) { if (!raw || ![1,2].includes(raw.v) || typeof raw.initialFen !== 'string') return false; try { const tree=decodedTree(raw),probe = new Chess(raw.initialFen); const gameId = !raw.editedPosition && typeof raw.gameId === 'string' && /^[A-Za-z0-9]{8,16}$/.test(raw.gameId) ? raw.gameId : null; restoring = true; resetRoot(probe.fen({forceEnpassantSquare:true}), { gameId, editedPosition:raw.editedPosition === true, initialFen:probe.fen({forceEnpassantSquare:true}), title:String(raw.title || (gameId ? 'Completed game' : 'Local analysis')).slice(0,80), subtitle:String(raw.subtitle || 'Starting position').slice(0,120) }); rebuildTree(tree, root); root.selectedChild = mainlineChild(root); cursor = cursorForHistory(raw.cursor); if(history().length!==(raw.cursor || []).length)throw Error('Saved cursor missing');chess.load(cursor.fen); tab = ['info','moves','engine','book','repertoire'].includes(raw.tab) ? raw.tab : 'engine'; wrap.classList.toggle('orientation-black', raw.black === true); wrap.classList.toggle('orientation-white', raw.black !== true); if ((raw.black === true) !== (ground.state.orientation === 'black')) ground.toggleOrientation(); wrap.classList.remove('expanded'); sync(null); restoring = false; savedRevision=raw.revision || 0;replaceSavedTree=raw.v!==2;dirtyBranches.clear();return true; } catch (_) { restoring = false; return false; } }
   function loadStudyState() { if (!native() || !native().getStudyState) return false; try { const raw=JSON.parse(native().getStudyState() || '{}');if(!Object.keys(raw).length)return false;if(!applyStudyState(raw))throw Error('restore');return true; } catch (_) { loadFailed=true;saveNotice('Saved board could not be opened · untouched · tap to retry');return false; } }
   function archivedTitle(game) { const white = game.white && (game.white.name || game.white.user || game.white.username) || 'White', black = game.black && (game.black.name || game.black.user || game.black.username) || 'Black'; return String(white + ' – ' + black).slice(0,80); }
   function stopGameLoad() { ++gameLoadId; gameLoading = null; wrap.classList.remove('game-loading'); }
@@ -298,6 +342,7 @@
       engine.renderFrame = null;
       const redrawArrows = engine.arrowsPending; engine.arrowsPending = false;
       if (!analysisActive || document.hidden || gameLoading || editingPosition()) return;
+      if (pvPreview) { pvPreview.dirty = true; heading(); return; }
       if (redrawArrows) renderArrows(engine.lines);
       if (!panelView && (tab === 'engine' || tab === 'info')) renderPanel(); else heading();
     });
@@ -368,18 +413,22 @@
   function whiteEvalText(line) { if (line && line.white_score != null && line.white_score !== 'n/a') return String(line.white_score); const mate = finiteMetric(line && line.white_mate); if (mate !== null) return '#' + mate; const cp = finiteMetric(line && line.white_cp); return cp === null ? '—' : (cp / 100 >= 0 ? '+' : '') + (cp / 100).toFixed(2); }
   function engineMoveStats() { const stats = engine.stats || {}; const source = Array.isArray(stats.move_stats) && stats.move_stats.length ? stats.move_stats : (Array.isArray(stats.root_move_stats) ? stats.root_move_stats : []); return new Map(source.map(item => [item.uci, item])); }
   function leelaStatBar(rootStat, totalVisits) { const prior = finiteMetric(rootStat && rootStat.prior), visits = finiteMetric(rootStat && rootStat.visits); const priorPercent = prior === null ? 0 : Math.max(0, Math.min(100, prior * 100)); const visitPercent = visits === null || totalVisits <= 0 ? 0 : Math.max(0, Math.min(100, visits / totalVisits * 100)); const label = 'Prior ' + (prior === null ? 'unknown' : priorPercent.toFixed(1) + '%') + '; ' + (visits === null ? 'unknown visits' : compactCount(visits) + ' visits, ' + visitPercent.toFixed(1) + '% of root visits'); return '<svg class="leela-stat-bar" viewBox="0 0 100 8" role="img" aria-label="' + safe(label) + '"><rect class="stat-track" width="100" height="8" rx="4"/><rect class="stat-prior" width="' + priorPercent + '" height="4"/><rect class="stat-visits" y="4" width="' + visitPercent + '" height="4"/></svg>'; }
+  function pvLineHtml(sans, pv) {
+    const tokens = sans && sans.length ? sans : pv;
+    return (tokens || []).map((san, idx) => '<span class="pv-san" data-ply="' + idx + '">' + safe(san) + '</span>').join(' ');
+  }
   function leelaPanel() {
     const status = engine.progress ? ' ' + safe(engine.progress.visits || 0) + '/' + safe(engine.progress.target || settings.nodes) : engine.status === 'starting' ? ' starting' : engine.status === 'disconnected' ? ' disconnected' : '';
     const rootStats = engineMoveStats();
-    const stats = engine.stats || {}; const statValues = [...rootStats.values()]; const reportedRootVisits = finiteMetric(stats.total_nodes != null ? stats.total_nodes : stats.nodes); const summedRootVisits = statValues.reduce((total, stat) => total + Math.max(0, finiteMetric(stat.visits) || 0), 0); const totalRootVisits = reportedRootVisits !== null && reportedRootVisits > 0 ? reportedRootVisits : summedRootVisits; const rows = engine.lines.length ? engine.lines.map((line, index) => { const rootMove = Array.isArray(line.pv) ? line.pv[0] : ''; const rootStat = rootStats.get(rootMove) || {}; const visits = finiteMetric(rootStat.visits); const prior = finiteMetric(rootStat.prior); const statText = (visits === null ? '— visits' : compactCount(visits) + ' visits') + ' · ' + (prior === null ? '— prior' : (Math.max(0, Math.min(100, prior * 100))).toFixed(1) + '% prior'); return '<button class="pv" data-pv="' + index + '" data-pv-uci="' + safe(rootMove) + '"><strong>' + safe(whiteEvalText(line)) + leelaStatBar(rootStat, totalRootVisits) + '</strong><span class="pv-copy"><small>' + safe(statText) + '</small><span>' + safe((line.san || []).join(' ') || (line.pv || []).join(' ')) + '</span></span></button>'; }).join('') : '<div class="empty">' + (engine.error ? safe(privacy.error(engine.error,'Leela unavailable. Check the PC connection or retry analysis.')) : 'Waiting for Leela…') + '</div>';
+    const stats = engine.stats || {}; const statValues = [...rootStats.values()]; const reportedRootVisits = finiteMetric(stats.total_nodes != null ? stats.total_nodes : stats.nodes); const summedRootVisits = statValues.reduce((total, stat) => total + Math.max(0, finiteMetric(stat.visits) || 0), 0); const totalRootVisits = reportedRootVisits !== null && reportedRootVisits > 0 ? reportedRootVisits : summedRootVisits; const rows = engine.lines.length ? engine.lines.map((line, index) => { const rootMove = Array.isArray(line.pv) ? line.pv[0] : ''; const pvMoves = Array.isArray(line.pv) ? line.pv.join(' ') : ''; const rootStat = rootStats.get(rootMove) || {}; const visits = finiteMetric(rootStat.visits); const prior = finiteMetric(rootStat.prior); const statText = (visits === null ? '— visits' : compactCount(visits) + ' visits') + ' · ' + (prior === null ? '— prior' : (Math.max(0, Math.min(100, prior * 100))).toFixed(1) + '% prior'); return '<button class="pv" data-pv="' + index + '" data-pv-uci="' + safe(rootMove) + '" data-pv-moves="' + safe(pvMoves) + '"><strong>' + safe(whiteEvalText(line)) + leelaStatBar(rootStat, totalRootVisits) + '</strong><span class="pv-copy"><small>' + safe(statText) + '</small><span>' + pvLineHtml(line.san, line.pv) + '</span></span></button>'; }).join('') : '<div class="empty">' + (engine.error ? safe(privacy.error(engine.error,'Leela unavailable. Check the PC connection or retry analysis.')) : 'Waiting for Leela…') + '</div>';
     const progress = engine.progress || {}, visits = progress.visits || 0;
     const notice=engine.lines.length && engine.error ? '<div class="empty" role="status">'+safe(privacy.error(engine.error,'Leela unavailable. Retry analysis.'))+'</div>' : '';
     return notice + '<div class="stats"><span><b>visits:</b> ' + safe(visits) + '/' + safe(progress.target || settings.nodes) + '</span><span><b>nodes:</b> ' + safe(stats.total_nodes || stats.nodes || visits) + '</span><span><b>n/s:</b> ' + safe(stats.nps || progress.nps || 0) + '</span><span><b>time:</b> ' + safe(stats.elapsed_ms != null ? Math.round(stats.elapsed_ms / 1000) + 's' : '—') + '</span></div>' + rows + (engine.status==='error' || engine.status==='disconnected' ? '<button class="rep-button" data-engine-retry>Retry Leela</button>' : '');
   }
   function stockfishPanel(label,lines,message) {
     return (lines.length ? lines.map(line=>{
-      const uci=line.pv[0], pv=line.san || (line.san=fishSan(line.pv));
-      return '<button class="pv" data-uci="'+safe(uci)+'"><strong>'+safe(whiteEvalText(line))+'</strong><span class="pv-copy"><small>Depth '+safe(line.depth)+'</small>'+safe(pv.join(' '))+'</span></button>';
+      const uci=line.pv[0], pv=line.san || (line.san=fishSan(line.pv)), pvMoves=Array.isArray(line.pv)?line.pv.join(' '):'';
+      return '<button class="pv" data-uci="'+safe(uci)+'" data-pv-moves="'+safe(pvMoves)+'"><strong>'+safe(whiteEvalText(line))+'</strong><span class="pv-copy"><small>Depth '+safe(line.depth)+'</small><span>'+pvLineHtml(pv, line.pv)+'</span></span></button>';
     }).join('') : '<div class="empty">'+safe(message || 'Waiting for analysis…')+'</div>');
   }
   function fishSan(pv) {
@@ -398,13 +447,55 @@
     return '<div class="engine-split">'+parts.join('')+
       (!settings.enabled && (engine.error || fish.error || fish.pcError)?'<button data-engine-retry>Retry analysis</button>':'')+'</div>';
   }
-  function moveMarkup(child, variationRoot) { const number = child.color === 'w' ? child.number + '.' : variationRoot ? child.number + '...' : ''; return '<button class="move ' + (child === cursor ? 'current' : '') + '" data-node="' + child.id + '">' + (number ? '<span class="no">' + number + '</span>' : '') + safe(child.san) + '</button>'; }
+  function moveMarkup(child, variationRoot, isMain = false) {
+    const number = child.color === 'w' ? child.number + '.' : variationRoot ? child.number + '...' : '';
+    return '<button class="move ' + (isMain ? 'main ' : '') + (child === cursor ? 'current' : '') + '" data-node="' + child.id + '">' + (number ? '<span class="no">' + number + '</span>' : '') + safe(child.san) + '</button>';
+  }
+  function renderVariation(startNode) {
+    const parts = ['<div class="variation"><span class="var-paren">(</span>' + moveMarkup(startNode, true, false)];
+    const stack = [{ node: startNode, interrupted: false }];
+    while (stack.length) {
+      const item = stack.pop();
+      const next = item.node;
+      if (!next.children.length) continue;
+      if (next.children.length === 1) {
+        parts.push(moveMarkup(next.children[0], item.interrupted, false));
+        stack.push({ node: next.children[0], interrupted: false });
+      } else {
+        const main = next.children[0];
+        const siblings = next.children.slice(1);
+        parts.push(moveMarkup(main, item.interrupted, false));
+        const nested = ['<div class="variations">'];
+        for (const branch of siblings) nested.push(renderVariation(branch));
+        nested.push('</div>');
+        parts.push(nested.join(''));
+        if (main.children.length) {
+          stack.push({ node: main, interrupted: true });
+        }
+      }
+    }
+    parts.push('<span class="var-paren">)</span></div>');
+    return parts.join('');
+  }
   function renderMoves(node) {
-    const parts=[],stack=[node];
-    while(stack.length){const next=stack.pop();if(typeof next==='string'){parts.push(next);continue;}if(!next.children.length)continue;
-      if(next.children.length===1){parts.push(moveMarkup(next.children[0],false));stack.push(next.children[0]);}
-      else {parts.push('<div class="variations">');stack.push('</div>');for(let i=next.children.length-1;i>=0;i--){const child=next.children[i];stack.push('</div>',child,'<div class="variation">'+moveMarkup(child,true));}}
-    }return parts.join('');
+    const parts = [];
+    let parent = node;
+    let interrupted = false;
+    while (parent && parent.children.length) {
+      const main = parent.children[0];
+      const siblings = parent.children.slice(1);
+      parts.push(moveMarkup(main, interrupted || (parent === node && main.color === 'b'), true));
+      if (siblings.length) {
+        parts.push('<div class="variations">');
+        for (const branch of siblings) parts.push(renderVariation(branch));
+        parts.push('</div>');
+        interrupted = true;
+      } else {
+        interrupted = false;
+      }
+      parent = main;
+    }
+    return parts.join('');
   }
   function movesPanel() { return root.children.length ? '<div class="moves">' + renderMoves(root) + '</div>' : '<div class="empty">Tap or drag a legal move to begin a local line.</div>'; }
   function resultPercentages(result) { const games = finiteMetric(result.games) || (finiteMetric(result.white) || 0) + (finiteMetric(result.draws) || 0) + (finiteMetric(result.black) || 0); const requested = [finiteMetric(result.white_pct), finiteMetric(result.draw_pct), finiteMetric(result.black_pct)]; const counts = [finiteMetric(result.white) || 0, finiteMetric(result.draws) || 0, finiteMetric(result.black) || 0]; const values = requested.every(value => value !== null) ? requested : counts.map(value => games > 0 ? 100 * value / games : 0); const total = values.reduce((sum, value) => sum + Math.max(0, value), 0); return total > 0 ? values.map(value => Math.max(0, value) * 100 / total) : [0, 0, 0]; }
@@ -448,9 +539,9 @@
     sfScore.hidden=!scores.length; sfScore.textContent=scores.map(score=>score.replace(/ /g, '\u00a0')).join('  ');
     title.hidden=!settings.enabled && scores.length>0;
     const best=gameLoading ? null : (engine.lines[0] || engine.stats?.inherited_eval);
-    title.textContent=settings.enabled?whiteEvalText(best)+' · Leela':({moves:'Moves',info:'Position',engine:'Engines off',chart:'',book:'Opening book',repertoire:'Repertoires'})[tab];
+    title.textContent=settings.enabled?whiteEvalText(best)+' · Leela':({moves:'Moves',info:'Position',engine:'Engines off',book:'Opening book',repertoire:'Repertoires'})[tab];
     if(gameLoading) { document.querySelector('[data-study-title]').textContent=privacy.title(gameLoading.title,true);document.querySelector('.game-title small').textContent='Loading game…';return; }
-    document.querySelector('[data-study-title]').textContent = repertoirePanel && repertoirePanel.isLibrary() ? 'Repertoires' : privacy.title(studyContext.title,!!studyContext.gameId); document.querySelector('[data-panel-tab]').hidden = !panelView; document.querySelector('[data-panel-tab]').classList.toggle('selected', !!panelView);  const marker = document.querySelector('[data-tab="repertoire"]'), summary = repertoirePanel ? privacy.text(repertoirePanel.summary()) : ''; if (marker) { marker.setAttribute('title', summary || 'Repertoires'); marker.classList.toggle('rep-covered', !!summary && !summary.startsWith('Outside') && !summary.includes('deviation')); marker.classList.toggle('rep-deviated', summary.startsWith('Outside') || summary.includes('deviation')); } if (repertoirePanel && repertoirePanel.isLibrary()) document.querySelector('.game-title small').textContent = ''; else if (summary) { const subtitle = document.querySelector('.game-title small'); subtitle.textContent = (cursor.san || privacy.subtitle(studyContext.subtitle)) + ' · ' + summary; } if(!summary && clickChoice && clickChoice.current===cursor)document.querySelector('.game-title small').textContent=cursor.san+' · drag back to '+cursor.move.from+' to undo'; else if(!summary && clickChoice && !clickChoice.current && clickChoice.parent===cursor)document.querySelector('.game-title small').textContent='Tap '+clickChoice.to+' for '+(clickChoice.ranking.length>1?'the next piece':'the move'); else if(!summary && !(repertoirePanel && repertoirePanel.isLibrary()))document.querySelector('.game-title small').textContent=cursor.san || (studyContext.gameId?privacy.subtitle(studyContext.subtitle):''); }
+    document.querySelector('[data-study-title]').textContent = repertoirePanel && repertoirePanel.isLibrary() ? 'Repertoires' : privacy.title(studyContext.title,!!studyContext.gameId); document.querySelector('.tabs').classList.toggle('panel-open', !!panelView); document.querySelector('[data-panel-tab]').hidden = !panelView; document.querySelector('[data-panel-tab]').classList.toggle('selected', !!panelView);  const marker = document.querySelector('[data-tab="repertoire"]'), summary = repertoirePanel ? privacy.text(repertoirePanel.summary()) : ''; if (marker) { marker.setAttribute('title', summary || 'Repertoires'); marker.classList.toggle('rep-covered', !!summary && !summary.startsWith('Outside') && !summary.includes('deviation')); marker.classList.toggle('rep-deviated', summary.startsWith('Outside') || summary.includes('deviation')); } if (repertoirePanel && repertoirePanel.isLibrary()) document.querySelector('.game-title small').textContent = ''; else if (summary) { const subtitle = document.querySelector('.game-title small'); subtitle.textContent = (cursor.san || privacy.subtitle(studyContext.subtitle)) + ' · ' + summary; } if(!summary && clickChoice && clickChoice.current===cursor)document.querySelector('.game-title small').textContent=cursor.san+' · drag back to '+cursor.move.from+' to undo'; else if(!summary && clickChoice && !clickChoice.current && clickChoice.parent===cursor)document.querySelector('.game-title small').textContent='Tap '+clickChoice.to+' for '+(clickChoice.ranking.length>1?'the next piece':'the move'); else if(!summary && !(repertoirePanel && repertoirePanel.isLibrary()))document.querySelector('.game-title small').textContent=cursor.san || (studyContext.gameId?privacy.subtitle(studyContext.subtitle):''); }
   function closePanelView() { const refreshBook = panelView === 'bookSettings' && bookSettingsDirty; panelView = null; variationTarget = null; if (refreshBook) { bookSettingsDirty = false; requestBook(); } renderPanel(); scheduleStudySave(); }
   function clearAnalysisCaches(node) { delete node.analysisCache; node.children.forEach(clearAnalysisCaches); }
   function persistBookSettings() { saveUiSettings(); cancelBookRequest(); book.data = null; bookSettingsDirty = true; }
@@ -494,9 +585,56 @@
     else if (panelView === 'confirmDelete') { panel.querySelector('[data-confirm-delete]').onclick = () => { panelView = null; deleteCurrentBranch(); }; panel.querySelector('[data-cancel-delete]').onclick = closePanelView; }
     else if (panelView === 'variationActions') { panel.querySelector('[data-promote-variation]').onclick = promoteVariation; panel.querySelector('[data-delete-variation]').onclick = deleteVariation; panel.querySelector('[data-cancel-variation]').onclick = closePanelView; }
   }
-  function bindMoveNode(button) { let held = false, timer = null; const stop = () => { if (timer) clearTimeout(timer); timer = null; }; button.onpointerdown = event => { if (event.pointerType === 'mouse' && event.button !== 0) return; stop(); held = false; const target = findNode(Number(button.dataset.node)); if (!target || !target.parent || target.parent.children.length < 2) return; timer = setTimeout(() => { held = true; variationTarget = target; openPanelView('variationActions'); }, 480); }; button.onpointerup = button.onpointercancel = button.onpointerleave = stop; button.oncontextmenu = event => event.preventDefault(); button.onclick = event => { if (held) { event.preventDefault(); held = false; return; } restore(findNode(Number(button.dataset.node))); }; }
+  function infoPanel() {
+    const fen = chess.fen();
+    const ply = history().length;
+    const moveText = cursor.san ? ((cursor.color === 'w' ? cursor.number + '. ' : cursor.number + '... ') + cursor.san) : 'Initial position';
+    return '<div class="info-card">' +
+      '<div class="info-row"><span>Turn</span><b>' + (chess.turn() === 'w' ? 'White' : 'Black') + '</b></div>' +
+      '<div class="info-row"><span>Position</span><b>' + safe(moveText) + ' (ply ' + ply + ')</b></div>' +
+      '<div class="info-row"><span>Leela</span><b>' + safe(engine.status) + ' · ' + safe(settings.backend === 'sycl' ? 'iGPU' : 'CPU') + '</b></div>' +
+      '</div><div class="info-fen-box"><div class="info-fen-top"><span>FEN</span><button type="button" class="info-copy-btn" data-copy-fen>Copy FEN</button></div><div class="info-fen">' + safe(fen) + '</div></div>';
+  }
   function navigationControls() { const prev=document.querySelector('[data-action="prev"]'),next=document.querySelector('[data-action="next"]'),mainline=document.querySelector('[data-action="mainline"]');prev.disabled=!cursor.parent;next.disabled=!mainlineChild(cursor);mainline.disabled=!navigationIntersection();mainline.setAttribute('aria-label',tab==='repertoire'?'Return to intersection':'Return to mainline'); }
-  function renderPanel() { if(!gameLoading && !panelView && tab==='moves' && renderedTreeRevision===treeRevision && panel.querySelector('.moves')) { panel.querySelector('.move.current')?.classList.remove('current');panel.querySelector('[data-node="'+cursor.id+'"]')?.classList.add('current');document.querySelector('.game-title small').textContent=(cursor.san || privacy.subtitle(studyContext.subtitle))+' · '+(chess.turn()==='w'?'White to move':'Black to move');heading();navigationControls();return; } if (gameLoading) { panel.innerHTML = '<div class="empty" role="status">Loading game…</div>'; heading(); for(const name of ['prev','next','mainline']) document.querySelector('[data-action="'+name+'"]').disabled = true; return; }  if (panelView === 'repertoireSettings' && repertoirePanel && repertoirePanel.hasEditorFocus()) { heading(); return; } const preserveEngine = !panelView && tab === 'engine' ? { offsets:new Map([...panel.querySelectorAll('[data-scroll]')].map(el=>[el.dataset.scroll,el.scrollTop])), scrollTop: panel.scrollTop, focusedPv: document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.pv : null } : null; const info = '<div class="empty"><b>Turn:</b> ' + (chess.turn() === 'w' ? 'White' : 'Black') + '<br><b>FEN:</b> ' + safe(chess.fen()) + '<br><b>Leela:</b> ' + safe(engine.status) + '</div>'; document.querySelector('.game-title small').textContent = (cursor.san || privacy.subtitle(studyContext.subtitle)) + ' · ' + (engine.status === 'disconnected' ? 'PC disconnected' : chess.turn() === 'w' ? 'White to move' : 'Black to move'); panel.innerHTML = panelView ? panelViewHtml() : tab === 'engine' ? enginePanel() : tab === 'moves' ? movesPanel() : tab === 'book' ? bookPanel() : tab === 'repertoire' ? (repertoirePanel ? privacy.html(repertoirePanel.html()) : '') : tab === 'info' ? info : '<div class="chart-blank" aria-label="Chart intentionally empty"></div>'; heading(); const retry=panel.querySelector('[data-engine-retry]');if(retry)retry.onclick=()=>scheduleAnalysis(); if (panelView) bindPanelView(); if (!panelView && tab === 'repertoire' && repertoirePanel) repertoirePanel.bind(panel); if(!panelView && tab==='moves')renderedTreeRevision=treeRevision;panel.querySelectorAll('[data-node]').forEach(bindMoveNode); panel.querySelectorAll('[data-uci]').forEach(button => button.onclick = () => playExplorerMove(button.dataset.uci)); panel.querySelectorAll('[data-pv]').forEach(button => button.onclick = () => playUci(button.dataset.pvUci)); if (preserveEngine) { for(const el of panel.querySelectorAll('[data-scroll]'))el.scrollTop=preserveEngine.offsets.get(el.dataset.scroll)||0; panel.scrollTop = preserveEngine.scrollTop; if (preserveEngine.focusedPv != null) { const focused = panel.querySelector('[data-pv="' + preserveEngine.focusedPv + '"]'); if (focused) { focused.focus({ preventScroll:true }); panel.scrollTop = preserveEngine.scrollTop; } } } const prev = document.querySelector('[data-action="prev"]'), next = document.querySelector('[data-action="next"]'), mainline = document.querySelector('[data-action="mainline"]'); prev.disabled = !cursor.parent; next.disabled = !mainlineChild(cursor); mainline.disabled = !navigationIntersection(); mainline.setAttribute('aria-label',tab==='repertoire'?'Return to intersection':'Return to mainline'); }
+  function renderPanel() {
+    if (pvPreview && !panelView && tab === 'engine') { pvPreview.dirty = true; heading(); return; }
+    if(!gameLoading && !panelView && tab==='moves' && renderedTreeRevision===treeRevision && panel.querySelector('.moves')) {
+      panel.querySelector('.move.current')?.classList.remove('current');
+      const activeMove=panel.querySelector('[data-node="'+cursor.id+'"]');
+      activeMove?.classList.add('current');
+      activeMove?.scrollIntoView?.({block:'nearest',inline:'nearest'});
+      document.querySelector('.game-title small').textContent=(cursor.san || privacy.subtitle(studyContext.subtitle))+' · '+(chess.turn()==='w'?'White to move':'Black to move');
+      heading();navigationControls();return;
+    }
+    if (gameLoading) { panel.innerHTML = '<div class="empty" role="status">Loading game…</div>'; heading(); for(const name of ['prev','next','mainline']) document.querySelector('[data-action="'+name+'"]').disabled = true; return; }
+    if (panelView === 'repertoireSettings' && repertoirePanel && repertoirePanel.hasEditorFocus()) { heading(); return; }
+    const preserveEngine = !panelView && tab === 'engine' ? { offsets:new Map([...panel.querySelectorAll('[data-scroll]')].map(el=>[el.dataset.scroll,el.scrollTop])), scrollTop: panel.scrollTop, focusedPv: document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.pv : null } : null;
+    document.querySelector('.game-title small').textContent = (cursor.san || privacy.subtitle(studyContext.subtitle)) + ' · ' + (engine.status === 'disconnected' ? 'PC disconnected' : chess.turn() === 'w' ? 'White to move' : 'Black to move');
+    panel.innerHTML = panelView ? panelViewHtml() : tab === 'engine' ? enginePanel() : tab === 'moves' ? movesPanel() : tab === 'book' ? bookPanel() : tab === 'repertoire' ? (repertoirePanel ? privacy.html(repertoirePanel.html()) : '') : infoPanel();
+    heading();
+    const retry=panel.querySelector('[data-engine-retry]');if(retry)retry.onclick=()=>scheduleAnalysis();
+    const copyBtn=panel.querySelector('[data-copy-fen]');
+    if(copyBtn)copyBtn.onclick=()=>{
+      const fen=chess.fen();
+      const ok=native()?.copyText?.(fen);
+      if(!ok && navigator.clipboard?.writeText)navigator.clipboard.writeText(fen).catch(()=>{});
+      copyBtn.textContent='Copied';
+      setTimeout(()=>{if(copyBtn.isConnected)copyBtn.textContent='Copy FEN';},1400);
+    };
+    if (panelView) bindPanelView();
+    if (!panelView && tab === 'repertoire' && repertoirePanel) repertoirePanel.bind(panel);
+    if(!panelView && tab==='moves'){
+      renderedTreeRevision=treeRevision;
+      panel.querySelector('.move.current')?.scrollIntoView?.({block:'nearest',inline:'nearest'});
+    }
+    panel.querySelectorAll('[data-node]').forEach(bindMoveNode);
+    panel.querySelectorAll('[data-uci]').forEach(button => button.onclick = () => playExplorerMove(button.dataset.uci));
+    panel.querySelectorAll('[data-pv]').forEach(button => bindPvRow(button, button.dataset.pvUci));
+    panel.querySelectorAll('.engine-pane .pv[data-uci]').forEach(button => bindPvRow(button, button.dataset.uci));
+    if (preserveEngine) { for(const el of panel.querySelectorAll('[data-scroll]'))el.scrollTop=preserveEngine.offsets.get(el.dataset.scroll)||0; panel.scrollTop = preserveEngine.scrollTop; if (preserveEngine.focusedPv != null) { const focused = panel.querySelector('[data-pv="' + preserveEngine.focusedPv + '"]'); if (focused) { focused.focus({ preventScroll:true }); panel.scrollTop = preserveEngine.scrollTop; } } }
+    const prev = document.querySelector('[data-action="prev"]'), next = document.querySelector('[data-action="next"]'), mainline = document.querySelector('[data-action="mainline"]');
+    prev.disabled = !cursor.parent; next.disabled = !mainlineChild(cursor); mainline.disabled = !navigationIntersection(); mainline.setAttribute('aria-label',tab==='repertoire'?'Return to intersection':'Return to mainline');
+  }
   function findNode(id) { if(nodeIndex.has(id))return nodeIndex.get(id);const pending=[root];while(pending.length){const n=pending.pop();nodeIndex.set(n.id,n);pending.push(...n.children);}return nodeIndex.get(id) || null; }
   function forgetBranch(node) { const pending=[node];while(pending.length){const n=pending.pop();nodeIndex.delete(n.id);dirtyBranches.delete(n.id);pending.push(...n.children);} }
   function mainlineIntersection(node) { for (let branch = node; branch && branch.parent; branch = branch.parent) if (mainlineChild(branch.parent) !== branch) return branch.parent; return null; }
@@ -611,6 +749,175 @@
   function deleteCurrentBranch() { if (!cursor.parent) return; const parent = cursor.parent; parent.children = parent.children.filter(child => child !== cursor); forgetBranch(cursor);changedBranch(parent);parent.selectedChild = mainlineChild(parent); restore(parent); }
   function promoteVariation() { const target = variationTarget, parent = target && target.parent; if (!parent) return closePanelView(); const index = parent.children.indexOf(target); if (index > 0) { parent.children.splice(index, 1); parent.children.unshift(target); changedBranch(parent); } parent.selectedChild = target; variationTarget = null; panelView = null; saveStudyNow(); renderPanel(); }
   function deleteVariation() { const target = variationTarget, parent = target && target.parent; if (!parent) return closePanelView(); const containsCursor = (() => { for (let node = cursor; node; node = node.parent) if (node === target) return true; return false; })(); parent.children = parent.children.filter(child => child !== target); forgetBranch(target);changedBranch(parent);parent.selectedChild = mainlineChild(parent); variationTarget = null; panelView = null; if (containsCursor) restore(parent); else { saveStudyNow(); renderPanel(); } }
+  function closeMovePopup() { if (movePopup) { movePopup.remove(); movePopup = null; } }
+  function variationBranchRoot(node) {
+    let highest = null;
+    for (let cur = node; cur && cur.parent; cur = cur.parent) {
+      if (mainlineChild(cur.parent) !== cur) highest = cur;
+    }
+    return highest;
+  }
+  function promotePathToMainline(node) {
+    for (let cur = node; cur && cur.parent; cur = cur.parent) {
+      const parent = cur.parent;
+      const idx = parent.children.indexOf(cur);
+      if (idx > 0) {
+        parent.children.splice(idx, 1);
+        parent.children.unshift(cur);
+        changedBranch(parent);
+      }
+      parent.selectedChild = cur;
+    }
+    saveStudyNow();
+    renderPanel();
+  }
+  function deleteNodeSubtree(node) {
+    if (!node || !node.parent) return;
+    const parent = node.parent;
+    const containsCursor = (() => { for (let n = cursor; n; n = n.parent) if (n === node) return true; return false; })();
+    parent.children = parent.children.filter(child => child !== node);
+    forgetBranch(node);
+    changedBranch(parent);
+    parent.selectedChild = mainlineChild(parent);
+    if (containsCursor) restore(parent);
+    else { saveStudyNow(); renderPanel(); }
+  }
+  function openMovePopup(target) {
+    closeMovePopup();
+    if (!target || !target.parent) return;
+    const branchRoot = variationBranchRoot(target);
+    const label = (target.color === 'w' ? target.number + '. ' : target.number + '... ') + target.san;
+    const backdrop = document.createElement('div');
+    backdrop.className = 'move-popup-backdrop';
+    backdrop.setAttribute('role', 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+    backdrop.setAttribute('aria-label', 'Move options for ' + target.san);
+    backdrop.innerHTML = '<div class="move-popup"><div class="move-popup-head"><b>' + safe(label) + '</b><small>' + (branchRoot ? 'Variation' : 'Main line') + '</small></div>' +
+      (branchRoot ? '<button type="button" data-popup-promote>Promote to main line</button>' : '') +
+      '<button type="button" data-popup-delete>Delete from here</button>' +
+      (branchRoot && branchRoot !== target ? '<button type="button" data-popup-delete-var>Delete variation</button>' : '') +
+      '<button type="button" data-popup-copy>Copy FEN</button>' +
+      '<button type="button" data-popup-cancel>Cancel</button></div>';
+    backdrop.onclick = event => { if (event.target === backdrop) closeMovePopup(); };
+    backdrop.querySelector('[data-popup-promote]')?.addEventListener('click', () => { closeMovePopup(); promotePathToMainline(target); });
+    backdrop.querySelector('[data-popup-delete]').onclick = () => { closeMovePopup(); deleteNodeSubtree(target); };
+    backdrop.querySelector('[data-popup-delete-var]')?.addEventListener('click', () => { closeMovePopup(); deleteNodeSubtree(branchRoot); });
+    backdrop.querySelector('[data-popup-copy]').onclick = () => {
+      const ok = native()?.copyText?.(target.fen);
+      if (!ok && navigator.clipboard?.writeText) navigator.clipboard.writeText(target.fen).catch(() => {});
+      closeMovePopup();
+    };
+    backdrop.querySelector('[data-popup-cancel]').onclick = closeMovePopup;
+    document.body.appendChild(backdrop);
+    movePopup = backdrop;
+  }
+  function bindMoveNode(button) {
+    let held = false, timer = null, startX = 0, startY = 0;
+    const stop = () => { if (timer) clearTimeout(timer); timer = null; };
+    button.onpointerdown = event => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      stop(); held = false; startX = event.clientX; startY = event.clientY;
+      const target = findNode(Number(button.dataset.node));
+      if (!target || !target.parent) return;
+      timer = setTimeout(() => { held = true; openMovePopup(target); }, 420);
+    };
+    button.onpointermove = event => {
+      if (timer && (Math.abs(event.clientX - startX) > 10 || Math.abs(event.clientY - startY) > 10)) stop();
+    };
+    button.onpointerup = button.onpointercancel = button.onpointerleave = stop;
+    button.oncontextmenu = event => event.preventDefault();
+    button.onclick = event => { if (held) { event.preventDefault(); held = false; return; } restore(findNode(Number(button.dataset.node))); };
+  }
+  function bindPvRow(button, fallbackUci) {
+    const uciMoves = (button.dataset.pvMoves || fallbackUci || '').split(' ').filter(Boolean);
+    if (!uciMoves.length) return;
+    let holdTimer = null, startX = 0, startY = 0, aborted = false;
+    const buildStates = () => {
+      const board = new Chess(chess.fen()), out = [];
+      for (const u of uciMoves) {
+        if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(u)) break;
+        const number = board.moveNumber(), color = board.turn();
+        let m = null;
+        try { m = board.move({ from: u.slice(0,2), to: u.slice(2,4), promotion: u[4] }); } catch (_) { m = null; }
+        if (!m) break;
+        out.push({ fen: board.fen(), san: m.san, uci: u, from: m.from, to: m.to, number, color });
+      }
+      return out;
+    };
+    const updateScrub = (clientX, clientY) => {
+      if (!pvPreview || pvPreview.button !== button) return;
+      const states = pvPreview.states;
+      const idx = Math.max(0, Math.min(states.length - 1, Math.floor((clientX - pvPreview.anchorX) / 22)));
+      const commitReady = (pvPreview.anchorY - clientY) >= 38;
+      pvPreview.index = idx;
+      pvPreview.commitReady = commitReady;
+      const state = states[idx];
+      ground.set({ fen: state.fen, lastMove: [state.from, state.to], dests: {} });
+      renderArrows([]);
+      button.querySelectorAll('.pv-san').forEach(el => el.classList.toggle('active', Number(el.dataset.ply) === idx));
+      if (ghostPill) {
+        const moveText = (state.color === 'w' ? state.number + '. ' : state.number + '... ') + state.san;
+        ghostPill.hidden = false;
+        ghostPill.classList.toggle('commit', commitReady);
+        ghostPill.textContent = commitReady
+          ? 'Release to enter → ' + moveText
+          : (idx + 1) + '/' + states.length + ' · ' + moveText + ' · Slide up to enter';
+      }
+    };
+    const begin = (pointerId, anchorX, anchorY) => {
+      if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+      if (pvPreview) return;
+      const states = buildStates();
+      if (!states.length) return;
+      pvPreview = { button, uciMoves, states, anchorX, anchorY, index: 0, commitReady: false, dirty: false, holdTimer: null };
+      button.classList.add('scrubbing');
+      boardEl.classList.add('ghost-preview');
+      if (button.setPointerCapture) { try { button.setPointerCapture(pointerId); } catch (_) {} }
+      updateScrub(anchorX, anchorY);
+    };
+    button.onpointerdown = event => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      suppressPvClick = false;
+      aborted = false;
+      startX = event.clientX; startY = event.clientY;
+      if (holdTimer) clearTimeout(holdTimer);
+      holdTimer = setTimeout(() => begin(event.pointerId, startX, startY), 260);
+    };
+    button.onpointermove = event => {
+      if (pvPreview && pvPreview.button === button) {
+        event.preventDefault();
+        updateScrub(event.clientX, event.clientY);
+        return;
+      }
+      if (aborted) return;
+      const dx = event.clientX - startX, dy = event.clientY - startY;
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+        aborted = true;
+        if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+      } else if (Math.abs(dx) >= 12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        begin(event.pointerId, event.clientX, event.clientY);
+      }
+    };
+    const finish = () => {
+      if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+      if (!pvPreview || pvPreview.button !== button) return;
+      suppressPvClick = true;
+      setTimeout(() => { suppressPvClick = false; }, 400);
+      const toCommit = pvPreview.commitReady ? pvPreview.uciMoves.slice(0, pvPreview.index + 1) : null;
+      endPvPreview(!toCommit);
+      if (toCommit) commitMoveSequence(toCommit);
+    };
+    button.onpointerup = button.onlostpointercapture = finish;
+    button.onpointercancel = () => {
+      if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+      if (pvPreview && pvPreview.button === button) endPvPreview(true);
+    };
+    button.oncontextmenu = event => event.preventDefault();
+    button.onclick = event => {
+      if (suppressPvClick) { event.preventDefault(); suppressPvClick = false; return; }
+      playUci(uciMoves[0]);
+    };
+  }
   function resetStudy() { if(!saveStudyNow())return; const editedPosition = !!studyContext.editedPosition; stopGameLoad(); if(repertoirePanel)repertoirePanel.setActive(analysisActive,false); restoring = true; resetTransport(); resetRoot(START_FEN, { gameId:null, editedPosition, initialFen:START_FEN, title:editedPosition?'Edited position':'Local analysis', subtitle:'Starting position' }); wrap.classList.remove('orientation-black'); wrap.classList.add('orientation-white'); if (ground.state.orientation === 'black') ground.toggleOrientation(); sync(null); restoring = false; saveStudyNow(); onPositionChanged(); }
   function showMenu() { openPanelView('study'); }
 
@@ -714,16 +1021,16 @@
   window.InstinctaZero.loadArchivedGame = function (payloadJson) { let payload; try { payload = typeof payloadJson === 'string' ? JSON.parse(payloadJson) : payloadJson; } catch (_) { return false; } return installArchivedGame(payload); };
   window.InstinctaZero.persistStudy = saveStudyNow;
   window.InstinctaZero.setAnalysisActive = function (active) { clearClickChoice(); const next = !!active; if (next === analysisActive) return; analysisActive = next; if(repertoirePanel)repertoirePanel.setActive(next && !gameLoading && !editingPosition()); if (!analysisActive) { resetTransport(); if (engine.status === 'starting' || engine.status === 'running') engine.status = 'idle'; renderActivePanel(); return; } if(gameLoading || editingPosition())return; restoreCachedAnalysis(); scheduleAnalysis(); if (tab === 'book') requestBook(); };
-  window.InstinctaZero.handleAndroidBack = function () { if(editingPosition()) { positionEditor.close(); return true; } if(gameLoading) { stopGameLoad();if(repertoirePanel)repertoirePanel.setActive(analysisActive,false);onPositionChanged();return true; } if (promotionPicker) { promotionPicker.querySelector('[data-cancel]').click(); return true; } if (panelView) { closePanelView(); return true; } if (tab === 'repertoire' && repertoirePanel && repertoirePanel.back()) return true; return false; };
+  window.InstinctaZero.handleAndroidBack = function () { if(movePopup) { closeMovePopup(); return true; } if(editingPosition()) { positionEditor.close(); return true; } if(gameLoading) { stopGameLoad();if(repertoirePanel)repertoirePanel.setActive(analysisActive,false);onPositionChanged();return true; } if (promotionPicker) { promotionPicker.querySelector('[data-cancel]').click(); return true; } if (panelView) { closePanelView(); return true; } if (tab === 'repertoire' && repertoirePanel && repertoirePanel.back()) return true; return false; };
 
   function animatePanel() { if (panel.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) panel.animate([{opacity:.5,transform:'translateY(4px)'},{opacity:1,transform:'translateY(0)'}], {duration:120}); }
-  function setTab(next) { if (gameLoading) { if(['info','moves','engine','chart','book','repertoire'].includes(next))gameLoading.tab = next;return; }  if (repertoirePanel && repertoirePanel.isLibrary() && next !== 'repertoire') repertoirePanel.back(); if (!['info','moves','engine','chart','book','repertoire'].includes(next)) return; if (tab === 'book' && next !== 'book') cancelBookRequest(); const refreshBook = panelView === 'bookSettings' && bookSettingsDirty; panelView = null; variationTarget = null; tab = next; animatePanel(); document.querySelectorAll('.tabs [data-tab]').forEach(item => item.classList.toggle('selected', item.dataset.tab === tab)); renderPanel(); scheduleStudySave(); if (tab === 'repertoire' && repertoirePanel) repertoirePanel.refresh(); if (tab === 'book' || refreshBook) { bookSettingsDirty = false; if (tab === 'book') requestBook(); } }
+  function setTab(next) { if (gameLoading) { if(['info','moves','engine','book','repertoire'].includes(next))gameLoading.tab = next;return; }  if (repertoirePanel && repertoirePanel.isLibrary() && next !== 'repertoire') repertoirePanel.back(); if (!['info','moves','engine','book','repertoire'].includes(next)) return; if (tab === 'book' && next !== 'book') cancelBookRequest(); const refreshBook = panelView === 'bookSettings' && bookSettingsDirty; panelView = null; variationTarget = null; tab = next; animatePanel(); document.querySelectorAll('.tabs [data-tab]').forEach(item => item.classList.toggle('selected', item.dataset.tab === tab)); renderPanel(); scheduleStudySave(); if (tab === 'repertoire' && repertoirePanel) repertoirePanel.refresh(); if (tab === 'book' || refreshBook) { bookSettingsDirty = false; if (tab === 'book') requestBook(); } }
   function stopActiveNavigation() { if (activeNavigationStop) activeNavigationStop(); }
   function bindRepeatingNavigation(button, target) { let delay = null, repeat = null, active = false; const stop = () => { active = false; if (delay !== null) clearTimeout(delay); if (repeat !== null) clearInterval(repeat); delay = repeat = null; if (activeNavigationStop === stop) activeNavigationStop = null; button.blur(); }; const go = () => { const next = target(); if (!next) { stop(); return false; } restore(next); button.blur(); return true; }; button.onpointerdown = event => { if (button.disabled) return; event.preventDefault(); stopActiveNavigation(); activeNavigationStop = stop; active = true; if (button.setPointerCapture) { try { button.setPointerCapture(event.pointerId); } catch (_) {} } if (!go()) return; delay = setTimeout(() => { if (active) repeat = setInterval(go, 60); }, 150); }; button.onpointerup = button.onpointercancel = button.onlostpointercapture = stop; button.onclick = event => event.preventDefault(); }
   document.querySelectorAll('.tabs [data-tab]').forEach(button => button.onclick = () => setTab(button.dataset.tab));
   document.querySelector('[data-panel-tab]').onclick = closePanelView;
-  document.addEventListener('keydown', event => { if (event.key !== 'Escape') return; if (promotionPicker) promotionPicker.querySelector('[data-cancel]').click(); else if (panelView) closePanelView(); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { clearClickChoice();stopActiveNavigation(); saveStudyNow(); resetTransport(); } else if (analysisActive && (settings.enabled || fish.server || fish.local!=='off')) scheduleAnalysis(); }); window.addEventListener('blur', stopActiveNavigation); window.addEventListener('pagehide', () => { clearClickChoice();stopActiveNavigation(); saveStudyNow(); resetTransport(); });
+  document.addEventListener('keydown', event => { if (event.key !== 'Escape') return; if (movePopup) closeMovePopup(); else if (promotionPicker) promotionPicker.querySelector('[data-cancel]').click(); else if (panelView) closePanelView(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { clearClickChoice();stopActiveNavigation(); saveStudyNow(); resetTransport(); } else if (analysisActive && (settings.enabled || fish.server || fish.local!=='off')) scheduleAnalysis(); }); window.addEventListener('blur', stopActiveNavigation); window.addEventListener('blur', () => endPvPreview(false)); window.addEventListener('resize', () => refreshBoardBounds()); window.addEventListener('pagehide', () => { clearClickChoice();stopActiveNavigation(); saveStudyNow(); resetTransport(); });
   document.querySelector('.back').onclick = () => { if (window.InstinctaZero.handleAndroidBack()) return; if (native() && native().leaveAnalysis) native().leaveAnalysis(); };
   document.querySelectorAll('.actions button').forEach(button => { const action = button.dataset.action; if (action === 'flip') button.onclick = flipBoard; else if (action === 'mainline') button.onclick = returnToMainline; else if (action === 'prev' || action === 'next') bindRepeatingNavigation(button, () => action === 'prev' ? cursor.parent : mainlineChild(cursor)); else button.onclick = () => { const target = action === 'settings' ? (tab === 'book' ? 'bookSettings' : tab === 'repertoire' ? 'repertoireSettings' : 'settings') : 'study'; if (panelView === target) closePanelView(); else openPanelView(target); }; });
   // An overlay only: never change Chessground's pieces, hit targets, or arrow geometry.

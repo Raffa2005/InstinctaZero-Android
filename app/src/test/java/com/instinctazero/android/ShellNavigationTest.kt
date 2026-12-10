@@ -40,8 +40,20 @@ class ShellNavigationTest {
         navigation.showAnalysis()
         assertEquals(ShellBackAction.REQUEST_ANALYSIS_BACK, navigation.onBack())
         assertEquals(ShellScreen.ANALYSIS, navigation.screen)
+        assertEquals(ShellScreen.HOME, navigation.analysisReturnScreen)
         navigation.showHome()
         assertEquals(ShellScreen.HOME, navigation.screen)
+    }
+
+    @Test
+    fun analysisRemembersOriginScreenWhenOpenedFromGamesOrRepertoires() {
+        val navigation = ShellNavigation()
+        navigation.showAnalysis(ShellScreen.GAMES)
+        assertEquals(ShellScreen.GAMES, navigation.analysisReturnScreen)
+        navigation.showAnalysis(ShellScreen.ANALYSIS)
+        assertEquals(ShellScreen.GAMES, navigation.analysisReturnScreen)
+        navigation.showAnalysis(ShellScreen.REPERTOIRES)
+        assertEquals(ShellScreen.REPERTOIRES, navigation.analysisReturnScreen)
     }
 
     @Test

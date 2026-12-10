@@ -38,6 +38,8 @@ internal object ShellLayoutMetrics {
 internal class ShellNavigation {
     var screen: ShellScreen = ShellScreen.HOME
         private set
+    var analysisReturnScreen: ShellScreen = ShellScreen.HOME
+        private set
     var drawerOpen: Boolean = false
         private set
     var keypadOpen: Boolean = false
@@ -61,7 +63,8 @@ internal class ShellNavigation {
         keypadOpen = false
     }
 
-    fun showAnalysis() {
+    fun showAnalysis(returnTo: ShellScreen = ShellScreen.HOME) {
+        if (returnTo != ShellScreen.ANALYSIS) analysisReturnScreen = returnTo
         screen = ShellScreen.ANALYSIS
         drawerOpen = false
         keypadOpen = false
