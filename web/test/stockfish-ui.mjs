@@ -47,7 +47,7 @@ try {
     await page.waitForFunction(()=>window.lastSearch?.leela_lines===4 && window.lastSearch.sf_lines===3);
     assert.equal(await page.evaluate(()=>'sf_depth' in window.lastSearch),false);
     await page.evaluate(()=>window.InstinctaZero.onNativeAnalysis('mock',{event:'stockfish',data:{lines:[{white_cp:37,multipv:1,depth:10,pv:['e7e5'],san:['e5']}]}}));
-    for(const tab of ['moves','book','repertoire','info','engine']){
+    for(const tab of ['moves','book','repertoire','info','chart','engine']){
       await page.locator('[data-tab="'+tab+'"]').tap();
       assert.ok(await page.locator('.tabs #sf-eval').isVisible());
       assert.match(await page.locator('#sf-eval').textContent(), /\+0\.37\s·\sSF\sPC/);
