@@ -9,15 +9,6 @@
   const sfScore = document.getElementById('sf-eval');
   const wrap = document.getElementById('board-wrap');
   const arrows = document.getElementById('arrows');
-  const isEditableTarget = el => !!(el && el.closest && el.closest('input,textarea,[contenteditable="true"]'));
-  document.addEventListener('selectstart', event => { if (!isEditableTarget(event.target)) event.preventDefault(); }, true);
-  document.addEventListener('contextmenu', event => { if (!isEditableTarget(event.target)) event.preventDefault(); }, true);
-  document.addEventListener('dragstart', event => { if (!isEditableTarget(event.target)) event.preventDefault(); }, true);
-  document.addEventListener('selectionchange', () => {
-    if (isEditableTarget(document.activeElement)) return;
-    const selection = window.getSelection && window.getSelection();
-    if (selection && selection.rangeCount > 0 && !selection.isCollapsed) selection.removeAllRanges();
-  });
   wrap.classList.add('orientation-white');
   const chess = new Chess();
   const START_FEN = chess.fen();
@@ -43,33 +34,9 @@
     // The common edit extends a leaf. Append one control, preserving every existing
     // variation element and its scroll position rather than rebuilding the whole tree.
     if(renderedTreeRevision===previous && !panelView && tab==='moves' && parent.children.length===1) {
-      const child=parent.children[0];
-      if(!panel.querySelector('[data-node="'+child.id+'"]')) {
-        const button=panel.querySelector('[data-node="'+parent.id+'"]');
-        if(button && button.closest('.variation')) {
-          button.insertAdjacentHTML('afterend',moveMarkup(child,false,false));
-          bindMoveNode(button.nextElementSibling);
-          renderedTreeRevision=treeRevision;
-        } else if(parent===root && panel.querySelector('.moves') && !panel.querySelector('.ply-row')) {
-          const empty=panel.querySelector('.moves');
-          empty.innerHTML='<div class="ply-row"><span class="ply-num">'+child.number+'</span>'+(child.color==='b'?'<span class="ply-empty">…</span>'+moveMarkup(child,false,true):moveMarkup(child,false,true)+'<span class="ply-empty">…</span>')+'</div>';
-          bindMoveNode(empty.querySelector('[data-node="'+child.id+'"]'));
-          renderedTreeRevision=treeRevision;
-        } else if(button && button.closest('.ply-row')) {
-          const row=button.closest('.ply-row');
-          if(!row.nextElementSibling || !row.nextElementSibling.classList.contains('variations')) {
-            const placeholder=child.color==='b'?row.querySelector('.ply-empty'):null;
-            if(placeholder) {
-              placeholder.outerHTML=moveMarkup(child,false,true);
-              bindMoveNode(row.querySelector('[data-node="'+child.id+'"]'));
-              renderedTreeRevision=treeRevision;
-            } else if(child.color==='w') {
-              row.insertAdjacentHTML('afterend','<div class="ply-row"><span class="ply-num">'+child.number+'</span>'+moveMarkup(child,false,true)+'<span class="ply-empty">…</span></div>');
-              bindMoveNode(row.nextElementSibling.querySelector('[data-node="'+child.id+'"]'));
-              renderedTreeRevision=treeRevision;
-            }
-          }
-        }
+      const button=panel.querySelector('[data-node="'+parent.id+'"]'), child=parent.children[0];
+      if(button && !panel.querySelector('[data-node="'+child.id+'"]')) {
+        button.insertAdjacentHTML('afterend',moveMarkup(child,false));bindMoveNode(button.nextElementSibling);renderedTreeRevision=treeRevision;
       }
     }
   }
@@ -431,72 +398,13 @@
     return '<div class="engine-split">'+parts.join('')+
       (!settings.enabled && (engine.error || fish.error || fish.pcError)?'<button data-engine-retry>Retry analysis</button>':'')+'</div>';
   }
-  function moveMarkup(child, variationRoot, inTable = false) {
-    if (inTable) return '<button class="move ' + (child === cursor ? 'current' : '') + '" data-node="' + child.id + '">' + safe(child.san) + '</button>';
-    const number = child.color === 'w' ? child.number + '.' : variationRoot ? child.number + '...' : '';
-    return '<button class="move ' + (child === cursor ? 'current' : '') + '" data-node="' + child.id + '">' + (number ? '<span class="no">' + number + '</span>' : '') + safe(child.san) + '</button>';
-  }
-  function renderVariation(startNode) {
-    const parts = ['<div class="variation">' + moveMarkup(startNode, true, false)];
-    const stack = [startNode];
-    while (stack.length) {
-      const next = stack.pop();
-      if (typeof next === 'string') { parts.push(next); continue; }
-      if (!next.children.length) continue;
-      if (next.children.length === 1) {
-        parts.push(moveMarkup(next.children[0], false, false));
-        stack.push(next.children[0]);
-      } else {
-        parts.push('<div class="variations">');
-        stack.push('</div>');
-        for (let i = next.children.length - 1; i >= 0; i--) {
-          const child = next.children[i];
-          stack.push('</div>', child, '<div class="variation">' + moveMarkup(child, true, false));
-        }
-      }
-    }
-    parts.push('</div>');
-    return parts.join('');
-  }
+  function moveMarkup(child, variationRoot) { const number = child.color === 'w' ? child.number + '.' : variationRoot ? child.number + '...' : ''; return '<button class="move ' + (child === cursor ? 'current' : '') + '" data-node="' + child.id + '">' + (number ? '<span class="no">' + number + '</span>' : '') + safe(child.san) + '</button>'; }
   function renderMoves(node) {
-    const parts = [];
-    let parent = node;
-    let openRow = null;
-    const flushRow = () => {
-      if (!openRow) return;
-      parts.push('<div class="ply-row"><span class="ply-num">' + openRow.number + '</span>' + (openRow.white || '<span class="ply-empty">…</span>') + (openRow.black || '<span class="ply-empty">…</span>') + '</div>');
-      openRow = null;
-    };
-    const appendVariations = children => {
-      if (!children.length) return;
-      parts.push('<div class="variations">');
-      for (const branch of children) parts.push(renderVariation(branch));
-      parts.push('</div>');
-    };
-    while (parent && parent.children.length) {
-      const main = parent.children[0];
-      const siblings = parent.children.slice(1);
-      if (main.color === 'w') {
-        flushRow();
-        openRow = { number: main.number, white: moveMarkup(main, false, true), black: null };
-        if (siblings.length) {
-          flushRow();
-          appendVariations(siblings);
-        }
-      } else {
-        if (!openRow || openRow.number !== main.number || openRow.black !== null) {
-          flushRow();
-          openRow = { number: main.number, white: null, black: moveMarkup(main, false, true) };
-        } else {
-          openRow.black = moveMarkup(main, false, true);
-        }
-        flushRow();
-        if (siblings.length) appendVariations(siblings);
-      }
-      parent = main;
-    }
-    flushRow();
-    return parts.join('');
+    const parts=[],stack=[node];
+    while(stack.length){const next=stack.pop();if(typeof next==='string'){parts.push(next);continue;}if(!next.children.length)continue;
+      if(next.children.length===1){parts.push(moveMarkup(next.children[0],false));stack.push(next.children[0]);}
+      else {parts.push('<div class="variations">');stack.push('</div>');for(let i=next.children.length-1;i>=0;i--){const child=next.children[i];stack.push('</div>',child,'<div class="variation">'+moveMarkup(child,true));}}
+    }return parts.join('');
   }
   function movesPanel() { return root.children.length ? '<div class="moves">' + renderMoves(root) + '</div>' : '<div class="empty">Tap or drag a legal move to begin a local line.</div>'; }
   function resultPercentages(result) { const games = finiteMetric(result.games) || (finiteMetric(result.white) || 0) + (finiteMetric(result.draws) || 0) + (finiteMetric(result.black) || 0); const requested = [finiteMetric(result.white_pct), finiteMetric(result.draw_pct), finiteMetric(result.black_pct)]; const counts = [finiteMetric(result.white) || 0, finiteMetric(result.draws) || 0, finiteMetric(result.black) || 0]; const values = requested.every(value => value !== null) ? requested : counts.map(value => games > 0 ? 100 * value / games : 0); const total = values.reduce((sum, value) => sum + Math.max(0, value), 0); return total > 0 ? values.map(value => Math.max(0, value) * 100 / total) : [0, 0, 0]; }
@@ -542,7 +450,7 @@
     const best=gameLoading ? null : (engine.lines[0] || engine.stats?.inherited_eval);
     title.textContent=settings.enabled?whiteEvalText(best)+' · Leela':({moves:'Moves',info:'Position',engine:'Engines off',chart:'',book:'Opening book',repertoire:'Repertoires'})[tab];
     if(gameLoading) { document.querySelector('[data-study-title]').textContent=privacy.title(gameLoading.title,true);document.querySelector('.game-title small').textContent='Loading game…';return; }
-    document.querySelector('[data-study-title]').textContent = repertoirePanel && repertoirePanel.isLibrary() ? 'Repertoires' : privacy.title(studyContext.title,!!studyContext.gameId); document.querySelector('.tabs').classList.toggle('panel-open', !!panelView); document.querySelector('[data-panel-tab]').hidden = !panelView; document.querySelector('[data-panel-tab]').classList.toggle('selected', !!panelView);  const marker = document.querySelector('[data-tab="repertoire"]'), summary = repertoirePanel ? privacy.text(repertoirePanel.summary()) : ''; if (marker) { marker.setAttribute('title', summary || 'Repertoires'); marker.classList.toggle('rep-covered', !!summary && !summary.startsWith('Outside') && !summary.includes('deviation')); marker.classList.toggle('rep-deviated', summary.startsWith('Outside') || summary.includes('deviation')); } if (repertoirePanel && repertoirePanel.isLibrary()) document.querySelector('.game-title small').textContent = ''; else if (summary) { const subtitle = document.querySelector('.game-title small'); subtitle.textContent = (cursor.san || privacy.subtitle(studyContext.subtitle)) + ' · ' + summary; } if(!summary && clickChoice && clickChoice.current===cursor)document.querySelector('.game-title small').textContent=cursor.san+' · drag back to '+cursor.move.from+' to undo'; else if(!summary && clickChoice && !clickChoice.current && clickChoice.parent===cursor)document.querySelector('.game-title small').textContent='Tap '+clickChoice.to+' for '+(clickChoice.ranking.length>1?'the next piece':'the move'); else if(!summary && !(repertoirePanel && repertoirePanel.isLibrary()))document.querySelector('.game-title small').textContent=cursor.san || (studyContext.gameId?privacy.subtitle(studyContext.subtitle):''); }
+    document.querySelector('[data-study-title]').textContent = repertoirePanel && repertoirePanel.isLibrary() ? 'Repertoires' : privacy.title(studyContext.title,!!studyContext.gameId); document.querySelector('[data-panel-tab]').hidden = !panelView; document.querySelector('[data-panel-tab]').classList.toggle('selected', !!panelView);  const marker = document.querySelector('[data-tab="repertoire"]'), summary = repertoirePanel ? privacy.text(repertoirePanel.summary()) : ''; if (marker) { marker.setAttribute('title', summary || 'Repertoires'); marker.classList.toggle('rep-covered', !!summary && !summary.startsWith('Outside') && !summary.includes('deviation')); marker.classList.toggle('rep-deviated', summary.startsWith('Outside') || summary.includes('deviation')); } if (repertoirePanel && repertoirePanel.isLibrary()) document.querySelector('.game-title small').textContent = ''; else if (summary) { const subtitle = document.querySelector('.game-title small'); subtitle.textContent = (cursor.san || privacy.subtitle(studyContext.subtitle)) + ' · ' + summary; } if(!summary && clickChoice && clickChoice.current===cursor)document.querySelector('.game-title small').textContent=cursor.san+' · drag back to '+cursor.move.from+' to undo'; else if(!summary && clickChoice && !clickChoice.current && clickChoice.parent===cursor)document.querySelector('.game-title small').textContent='Tap '+clickChoice.to+' for '+(clickChoice.ranking.length>1?'the next piece':'the move'); else if(!summary && !(repertoirePanel && repertoirePanel.isLibrary()))document.querySelector('.game-title small').textContent=cursor.san || (studyContext.gameId?privacy.subtitle(studyContext.subtitle):''); }
   function closePanelView() { const refreshBook = panelView === 'bookSettings' && bookSettingsDirty; panelView = null; variationTarget = null; if (refreshBook) { bookSettingsDirty = false; requestBook(); } renderPanel(); scheduleStudySave(); }
   function clearAnalysisCaches(node) { delete node.analysisCache; node.children.forEach(clearAnalysisCaches); }
   function persistBookSettings() { saveUiSettings(); cancelBookRequest(); book.data = null; bookSettingsDirty = true; }
@@ -588,85 +496,7 @@
   }
   function bindMoveNode(button) { let held = false, timer = null; const stop = () => { if (timer) clearTimeout(timer); timer = null; }; button.onpointerdown = event => { if (event.pointerType === 'mouse' && event.button !== 0) return; stop(); held = false; const target = findNode(Number(button.dataset.node)); if (!target || !target.parent || target.parent.children.length < 2) return; timer = setTimeout(() => { held = true; variationTarget = target; openPanelView('variationActions'); }, 480); }; button.onpointerup = button.onpointercancel = button.onpointerleave = stop; button.oncontextmenu = event => event.preventDefault(); button.onclick = event => { if (held) { event.preventDefault(); held = false; return; } restore(findNode(Number(button.dataset.node))); }; }
   function navigationControls() { const prev=document.querySelector('[data-action="prev"]'),next=document.querySelector('[data-action="next"]'),mainline=document.querySelector('[data-action="mainline"]');prev.disabled=!cursor.parent;next.disabled=!mainlineChild(cursor);mainline.disabled=!navigationIntersection();mainline.setAttribute('aria-label',tab==='repertoire'?'Return to intersection':'Return to mainline'); }
-  function chartEvalForNode(node) {
-    const line = node === cursor
-      ? (engine.lines[0] || node.analysisCache?.lines?.[0] || node.analysisCache?.inherited_eval)
-      : (node.analysisCache?.lines?.[0] || node.analysisCache?.inherited_eval);
-    if (!line) return null;
-    const mate = finiteMetric(line.white_mate);
-    if (mate !== null) return { score: whiteEvalText(line), v: mate > 0 ? 1 : -1 };
-    const cp = finiteMetric(line.white_cp);
-    if (cp === null) return null;
-    const clamped = Math.max(-1000, Math.min(1000, cp));
-    return { score: whiteEvalText(line), v: 2 / (1 + Math.exp(-0.004 * clamped)) - 1 };
-  }
-  function chartPanel() {
-    const nodes = [];
-    for (let n = root, ply = 0; n && ply <= 300; n = mainlineChild(n), ply++) nodes.push({ node: n, ply, eval: chartEvalForNode(n) });
-    const scored = nodes.filter(item => item.eval !== null);
-    if (!scored.length) return '<div class="empty">Advantage graph appears as moves are analyzed.</div>';
-    const w = 320, h = 140, pad = 12, mid = h / 2, span = Math.max(1, nodes.length - 1);
-    const pt = item => {
-      const x = pad + (item.ply / span) * (w - pad * 2);
-      const y = mid - item.eval.v * (mid - 12);
-      return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), item };
-    };
-    const pts = scored.map(pt);
-    const poly = pts.map(p => p.x + ',' + p.y).join(' ');
-    const areaWhite = pts[0].x + ',' + mid + ' ' + poly + ' ' + pts[pts.length - 1].x + ',' + mid;
-    const dots = pts.map(p => '<circle class="eval-chart-dot' + (p.item.node === cursor ? ' current' : '') + '" data-chart-node="' + p.item.node.id + '" cx="' + p.x + '" cy="' + p.y + '" r="' + (p.item.node === cursor ? 4.4 : 2.8) + '"/>').join('');
-    const currentItem = scored.find(item => item.node === cursor);
-    const readout = currentItem ? currentItem.eval.score : whiteEvalText(engine.lines[0] || engine.stats?.inherited_eval);
-    return '<div class="eval-chart-wrap"><div class="eval-chart-head"><span>White advantage (Leela)</span><strong>' + safe(readout) + '</strong></div><div class="eval-chart-card"><svg class="eval-chart" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Evaluation chart"><line class="eval-chart-mid" x1="' + pad + '" y1="' + mid + '" x2="' + (w - pad) + '" y2="' + mid + '"/><polygon class="eval-chart-white" points="' + areaWhite + '"/><polyline class="eval-chart-line" points="' + poly + '"/>' + dots + '</svg></div></div>';
-  }
-  function infoPanel() {
-    const fen = chess.fen();
-    const ply = history().length;
-    const moveText = cursor.san ? ((cursor.color === 'w' ? cursor.number + '. ' : cursor.number + '... ') + cursor.san) : 'Initial position';
-    return '<div class="info-card">' +
-      '<div class="info-row"><span>Turn</span><b>' + (chess.turn() === 'w' ? 'White' : 'Black') + '</b></div>' +
-      '<div class="info-row"><span>Position</span><b>' + safe(moveText) + ' (ply ' + ply + ')</b></div>' +
-      '<div class="info-row"><span>Leela</span><b>' + safe(engine.status) + ' · ' + safe(settings.backend === 'sycl' ? 'iGPU' : 'CPU') + '</b></div>' +
-      '</div><div class="info-fen-box"><div class="info-fen-top"><span>FEN</span><button type="button" class="info-copy-btn" data-copy-fen>Copy FEN</button></div><div class="info-fen">' + safe(fen) + '</div></div>';
-  }
-  function renderPanel() {
-    if(!gameLoading && !panelView && tab==='moves' && renderedTreeRevision===treeRevision && panel.querySelector('.moves')) {
-      panel.querySelector('.move.current')?.classList.remove('current');
-      const activeMove=panel.querySelector('[data-node="'+cursor.id+'"]');
-      activeMove?.classList.add('current');
-      activeMove?.scrollIntoView?.({block:'nearest',inline:'nearest'});
-      document.querySelector('.game-title small').textContent=(cursor.san || privacy.subtitle(studyContext.subtitle))+' · '+(chess.turn()==='w'?'White to move':'Black to move');
-      heading();navigationControls();return;
-    }
-    if (gameLoading) { panel.innerHTML = '<div class="empty" role="status">Loading game…</div>'; heading(); for(const name of ['prev','next','mainline']) document.querySelector('[data-action="'+name+'"]').disabled = true; return; }
-    if (panelView === 'repertoireSettings' && repertoirePanel && repertoirePanel.hasEditorFocus()) { heading(); return; }
-    const preserveEngine = !panelView && tab === 'engine' ? { offsets:new Map([...panel.querySelectorAll('[data-scroll]')].map(el=>[el.dataset.scroll,el.scrollTop])), scrollTop: panel.scrollTop, focusedPv: document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.pv : null } : null;
-    document.querySelector('.game-title small').textContent = (cursor.san || privacy.subtitle(studyContext.subtitle)) + ' · ' + (engine.status === 'disconnected' ? 'PC disconnected' : chess.turn() === 'w' ? 'White to move' : 'Black to move');
-    panel.innerHTML = panelView ? panelViewHtml() : tab === 'engine' ? enginePanel() : tab === 'moves' ? movesPanel() : tab === 'book' ? bookPanel() : tab === 'repertoire' ? (repertoirePanel ? privacy.html(repertoirePanel.html()) : '') : tab === 'info' ? infoPanel() : chartPanel();
-    heading();
-    const retry=panel.querySelector('[data-engine-retry]');if(retry)retry.onclick=()=>scheduleAnalysis();
-    const copyBtn=panel.querySelector('[data-copy-fen]');
-    if(copyBtn)copyBtn.onclick=()=>{
-      const fen=chess.fen();
-      const ok=native()?.copyText?.(fen);
-      if(!ok && navigator.clipboard?.writeText)navigator.clipboard.writeText(fen).catch(()=>{});
-      copyBtn.textContent='Copied';
-      setTimeout(()=>{if(copyBtn.isConnected)copyBtn.textContent='Copy FEN';},1400);
-    };
-    if (panelView) bindPanelView();
-    if (!panelView && tab === 'repertoire' && repertoirePanel) repertoirePanel.bind(panel);
-    if(!panelView && tab==='moves'){
-      renderedTreeRevision=treeRevision;
-      panel.querySelector('.move.current')?.scrollIntoView?.({block:'nearest',inline:'nearest'});
-    }
-    panel.querySelectorAll('[data-node]').forEach(bindMoveNode);
-    panel.querySelectorAll('[data-chart-node]').forEach(dot => dot.onclick = () => restore(findNode(Number(dot.dataset.chartNode))));
-    panel.querySelectorAll('[data-uci]').forEach(button => button.onclick = () => playExplorerMove(button.dataset.uci));
-    panel.querySelectorAll('[data-pv]').forEach(button => button.onclick = () => playUci(button.dataset.pvUci));
-    if (preserveEngine) { for(const el of panel.querySelectorAll('[data-scroll]'))el.scrollTop=preserveEngine.offsets.get(el.dataset.scroll)||0; panel.scrollTop = preserveEngine.scrollTop; if (preserveEngine.focusedPv != null) { const focused = panel.querySelector('[data-pv="' + preserveEngine.focusedPv + '"]'); if (focused) { focused.focus({ preventScroll:true }); panel.scrollTop = preserveEngine.scrollTop; } } }
-    const prev = document.querySelector('[data-action="prev"]'), next = document.querySelector('[data-action="next"]'), mainline = document.querySelector('[data-action="mainline"]');
-    prev.disabled = !cursor.parent; next.disabled = !mainlineChild(cursor); mainline.disabled = !navigationIntersection(); mainline.setAttribute('aria-label',tab==='repertoire'?'Return to intersection':'Return to mainline');
-  }
+  function renderPanel() { if(!gameLoading && !panelView && tab==='moves' && renderedTreeRevision===treeRevision && panel.querySelector('.moves')) { panel.querySelector('.move.current')?.classList.remove('current');panel.querySelector('[data-node="'+cursor.id+'"]')?.classList.add('current');document.querySelector('.game-title small').textContent=(cursor.san || privacy.subtitle(studyContext.subtitle))+' · '+(chess.turn()==='w'?'White to move':'Black to move');heading();navigationControls();return; } if (gameLoading) { panel.innerHTML = '<div class="empty" role="status">Loading game…</div>'; heading(); for(const name of ['prev','next','mainline']) document.querySelector('[data-action="'+name+'"]').disabled = true; return; }  if (panelView === 'repertoireSettings' && repertoirePanel && repertoirePanel.hasEditorFocus()) { heading(); return; } const preserveEngine = !panelView && tab === 'engine' ? { offsets:new Map([...panel.querySelectorAll('[data-scroll]')].map(el=>[el.dataset.scroll,el.scrollTop])), scrollTop: panel.scrollTop, focusedPv: document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.pv : null } : null; const info = '<div class="empty"><b>Turn:</b> ' + (chess.turn() === 'w' ? 'White' : 'Black') + '<br><b>FEN:</b> ' + safe(chess.fen()) + '<br><b>Leela:</b> ' + safe(engine.status) + '</div>'; document.querySelector('.game-title small').textContent = (cursor.san || privacy.subtitle(studyContext.subtitle)) + ' · ' + (engine.status === 'disconnected' ? 'PC disconnected' : chess.turn() === 'w' ? 'White to move' : 'Black to move'); panel.innerHTML = panelView ? panelViewHtml() : tab === 'engine' ? enginePanel() : tab === 'moves' ? movesPanel() : tab === 'book' ? bookPanel() : tab === 'repertoire' ? (repertoirePanel ? privacy.html(repertoirePanel.html()) : '') : tab === 'info' ? info : '<div class="chart-blank" aria-label="Chart intentionally empty"></div>'; heading(); const retry=panel.querySelector('[data-engine-retry]');if(retry)retry.onclick=()=>scheduleAnalysis(); if (panelView) bindPanelView(); if (!panelView && tab === 'repertoire' && repertoirePanel) repertoirePanel.bind(panel); if(!panelView && tab==='moves')renderedTreeRevision=treeRevision;panel.querySelectorAll('[data-node]').forEach(bindMoveNode); panel.querySelectorAll('[data-uci]').forEach(button => button.onclick = () => playExplorerMove(button.dataset.uci)); panel.querySelectorAll('[data-pv]').forEach(button => button.onclick = () => playUci(button.dataset.pvUci)); if (preserveEngine) { for(const el of panel.querySelectorAll('[data-scroll]'))el.scrollTop=preserveEngine.offsets.get(el.dataset.scroll)||0; panel.scrollTop = preserveEngine.scrollTop; if (preserveEngine.focusedPv != null) { const focused = panel.querySelector('[data-pv="' + preserveEngine.focusedPv + '"]'); if (focused) { focused.focus({ preventScroll:true }); panel.scrollTop = preserveEngine.scrollTop; } } } const prev = document.querySelector('[data-action="prev"]'), next = document.querySelector('[data-action="next"]'), mainline = document.querySelector('[data-action="mainline"]'); prev.disabled = !cursor.parent; next.disabled = !mainlineChild(cursor); mainline.disabled = !navigationIntersection(); mainline.setAttribute('aria-label',tab==='repertoire'?'Return to intersection':'Return to mainline'); }
   function findNode(id) { if(nodeIndex.has(id))return nodeIndex.get(id);const pending=[root];while(pending.length){const n=pending.pop();nodeIndex.set(n.id,n);pending.push(...n.children);}return nodeIndex.get(id) || null; }
   function forgetBranch(node) { const pending=[node];while(pending.length){const n=pending.pop();nodeIndex.delete(n.id);dirtyBranches.delete(n.id);pending.push(...n.children);} }
   function mainlineIntersection(node) { for (let branch = node; branch && branch.parent; branch = branch.parent) if (mainlineChild(branch.parent) !== branch) return branch.parent; return null; }
@@ -893,7 +723,7 @@
   document.querySelectorAll('.tabs [data-tab]').forEach(button => button.onclick = () => setTab(button.dataset.tab));
   document.querySelector('[data-panel-tab]').onclick = closePanelView;
   document.addEventListener('keydown', event => { if (event.key !== 'Escape') return; if (promotionPicker) promotionPicker.querySelector('[data-cancel]').click(); else if (panelView) closePanelView(); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { clearClickChoice();stopActiveNavigation(); saveStudyNow(); resetTransport(); } else if (analysisActive && (settings.enabled || fish.server || fish.local!=='off')) scheduleAnalysis(); }); window.addEventListener('blur', stopActiveNavigation); window.addEventListener('resize', () => refreshBoardBounds()); window.addEventListener('pagehide', () => { clearClickChoice();stopActiveNavigation(); saveStudyNow(); resetTransport(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { clearClickChoice();stopActiveNavigation(); saveStudyNow(); resetTransport(); } else if (analysisActive && (settings.enabled || fish.server || fish.local!=='off')) scheduleAnalysis(); }); window.addEventListener('blur', stopActiveNavigation); window.addEventListener('pagehide', () => { clearClickChoice();stopActiveNavigation(); saveStudyNow(); resetTransport(); });
   document.querySelector('.back').onclick = () => { if (window.InstinctaZero.handleAndroidBack()) return; if (native() && native().leaveAnalysis) native().leaveAnalysis(); };
   document.querySelectorAll('.actions button').forEach(button => { const action = button.dataset.action; if (action === 'flip') button.onclick = flipBoard; else if (action === 'mainline') button.onclick = returnToMainline; else if (action === 'prev' || action === 'next') bindRepeatingNavigation(button, () => action === 'prev' ? cursor.parent : mainlineChild(cursor)); else button.onclick = () => { const target = action === 'settings' ? (tab === 'book' ? 'bookSettings' : tab === 'repertoire' ? 'repertoireSettings' : 'settings') : 'study'; if (panelView === target) closePanelView(); else openPanelView(target); }; });
   // An overlay only: never change Chessground's pieces, hit targets, or arrow geometry.

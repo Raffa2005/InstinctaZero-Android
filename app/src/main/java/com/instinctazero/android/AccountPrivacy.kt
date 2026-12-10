@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
@@ -49,35 +48,18 @@ internal class AccountPrivacy(private val prefs: SharedPreferences) {
 
 internal object PrivacyModeView {
     fun build(context: Context, privacy: AccountPrivacy, changed: (Boolean) -> Unit): View {
-        val ui = WorkspaceMenu(context)
-        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-        return ui.card(14) {
+        val ui=WorkspaceMenu(context); val dp=context.resources.displayMetrics.density
+        return ui.column().apply {
+            setPadding((4*dp).toInt(),(5*dp).toInt(),(4*dp).toInt(),(10*dp).toInt())
             addView(Switch(context).apply {
-                text = "Privacy mode"
-                textSize = 15.5f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(WorkspaceMenu.TEXT_PRIMARY)
-                minimumHeight = ui.dp(44)
-                gravity = Gravity.CENTER_VERTICAL
-                isChecked = privacy.enabled
-                contentDescription = "Privacy mode. On hides account names; off shows real identities."
-                thumbTintList = ColorStateList(states, intArrayOf(Color.WHITE, 0xffd1d5db.toInt()))
-                trackTintList = ColorStateList(states, intArrayOf(WorkspaceMenu.ACCENT_GREEN, 0xff2e3340.toInt()))
+                text="Privacy mode"; textSize=16f; setTextColor(Color.WHITE); minimumHeight=(48*dp).toInt()
+                gravity=Gravity.CENTER_VERTICAL; isChecked=privacy.enabled
+                contentDescription="Privacy mode. On hides account names; off shows real identities."
+                thumbTintList=ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(0xffc4af75.toInt(),0xffa5a5a0.toInt()))
                 setOnCheckedChangeListener { _, value -> changed(value) }
-            }, LinearLayout.LayoutParams(-1, -2))
-            addView(ui.text(
-                if (privacy.enabled) "On · Player alias; names and ratings hidden" else "Off · real account names are visible",
-                12.5f,
-                true,
-            ).apply { setPadding(0, ui.dp(2), 0, 0) })
-            addView(ui.text(
-                "Screen privacy only. Public Lichess games and original PGNs remain identifiable.",
-                11.5f,
-                true,
-            ).apply {
-                setTextColor(WorkspaceMenu.TEXT_TERTIARY)
-                setPadding(0, ui.dp(4), 0, 0)
-            })
+            },LinearLayout.LayoutParams(-1,-2))
+            addView(ui.text(if(privacy.enabled)"On · Player alias; names and ratings hidden" else "Off · real account names are visible",12f,true))
+            addView(ui.text("Screen privacy only. Public Lichess games and original PGNs remain identifiable.",12f,true).apply { setPadding(0,(4*dp).toInt(),0,0) })
         }
     }
 }
