@@ -106,8 +106,8 @@ internal class UnifiedRepertoireDatabase(private val folder: File, private val c
                     while(rows.moveToNext())if(rows.getString(0) in names)definitions.add(rows.getString(0) to rows.getString(1))
                 }
                 require(definitions.map { it.first }.containsAll(listOf("meta","repertoires","nodes")))
-                for(name in names)db.execSQL("DROP TABLE IF EXISTS \"$name\"")
-                for((name,sql) in definitions) { db.execSQL(sql);db.execSQL("INSERT INTO \"$name\" SELECT * FROM incoming.\"$name\"") }
+                for(name in names)db.execSQL("DROP TABLE IF EXISTS main.\"$name\"")
+                for((name,sql) in definitions) { db.execSQL(sql);db.execSQL("INSERT INTO main.\"$name\" SELECT * FROM incoming.\"$name\"") }
                 sourceIndexes(db)
                 checkpoint("refresh_source")
                 RepertoireProjectionBuilder(db).rebuild()
@@ -217,12 +217,12 @@ internal class UnifiedRepertoireDatabase(private val folder: File, private val c
         db.rawQuery("SELECT COUNT(*) FROM uz_occurrences",null).use { require(it.moveToFirst()) }
     }
     private fun sourceIndexes(db:SQLiteDatabase) {
-        db.execSQL("CREATE INDEX IF NOT EXISTS nodes_path ON nodes(repertoire_id,path_id)")
-        db.execSQL("CREATE INDEX IF NOT EXISTS nodes_fen ON nodes(repertoire_id,fen)")
-        db.execSQL("CREATE INDEX IF NOT EXISTS nodes_parent ON nodes(parent_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS main.nodes_path ON nodes(repertoire_id,path_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS main.nodes_fen ON nodes(repertoire_id,fen)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS main.nodes_parent ON nodes(parent_id)")
         // An ancestry rebuild constrains both columns. Without this index SQLite can
         // choose the repertoire-only prefix and rescan a whole book for each parent.
-        db.execSQL("CREATE INDEX IF NOT EXISTS uz_source_parent ON nodes(repertoire_id,parent_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS main.uz_source_parent ON nodes(repertoire_id,parent_id)")
     }
     private fun emptySource(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT)")

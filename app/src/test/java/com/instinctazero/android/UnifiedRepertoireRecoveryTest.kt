@@ -180,4 +180,49 @@ class UnifiedRepertoireRecoveryTest {
         assertEquals(token,reopened.undoInfo()!!.getString("token"));reopened.undo(token)
         assertFalse(row(reopened,listOf("e2e4"),id).getBoolean("theory"))
     }
+
+    @Test fun freshPhoneCatalogThenInstallWithFullSourceSchemaPreservesIncomingTablesAndIndexes() {
+        val ctx=context("fresh-phone-")
+        val store=RepertoireStore(ctx)
+        assertFalse(store.catalog().getBoolean("installed"))
+
+        val fullSource=File(ctx.cacheDir,"full_source.sqlite")
+        fixture(ctx.cacheDir,false).copyTo(fullSource,overwrite=true)
+        SQLiteDatabase.openDatabase(fullSource.path,null,SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL("CREATE TABLE games(repertoire_id TEXT,game_number INTEGER,game_id TEXT,headers TEXT,root_fen TEXT,metadata TEXT,PRIMARY KEY(repertoire_id,game_number))")
+            db.execSQL("INSERT INTO games VALUES('book',1,'g1','{}',?,'{}')",arrayOf(root))
+            db.execSQL("CREATE TABLE rules(repertoire_id TEXT,rule_id TEXT,body TEXT,PRIMARY KEY(repertoire_id,rule_id))")
+            db.execSQL("INSERT INTO rules VALUES('book','r1','{}')")
+            db.execSQL("CREATE TABLE preferences(repertoire_id TEXT,fen TEXT,preferred_uci TEXT,status TEXT,votes TEXT,PRIMARY KEY(repertoire_id,fen))")
+            db.execSQL("INSERT INTO preferences VALUES('book',?,'e2e4','ok','[]')",arrayOf(root))
+            db.execSQL("CREATE INDEX IF NOT EXISTS nodes_path ON nodes(repertoire_id,path_id)")
+        }
+
+        install(store,fullSource)
+        assertTrue(store.catalog().getBoolean("installed"))
+        assertTrue(row(store,listOf("e2e4")).getBoolean("theory"))
+
+        UnifiedRepertoireDatabase(ctx.filesDir).read().use { db ->
+            val tables=db.rawQuery("SELECT name FROM sqlite_master WHERE type='table'",null).use { rows ->
+                buildSet { while(rows.moveToNext())add(rows.getString(0)) }
+            }
+            assertTrue(tables.containsAll(listOf("meta","repertoires","games","rules","nodes","preferences")))
+            for(table in listOf("games","rules","preferences")) {
+                db.rawQuery("SELECT COUNT(*) FROM $table",null).use { it.moveToFirst();assertEquals(1,it.getInt(0)) }
+            }
+            val indexes=db.rawQuery("SELECT name FROM sqlite_master WHERE type='index'",null).use { rows ->
+                buildSet { while(rows.moveToNext())add(rows.getString(0)) }
+            }
+            assertTrue(indexes.containsAll(listOf("nodes_path","nodes_fen","nodes_parent","uz_source_parent")))
+        }
+
+        val oldPhone=RepertoireStore(context("old-phone-"))
+        install(oldPhone,fullSource)
+        val localId=oldPhone.saveRepertoire(JSONObject().put("name","Synthetic Local").put("side","white")).getString("created_id")
+        oldPhone.edit(request(listOf("d2d4"),listOf(localId)).put("id",localId).put("kind","add"))
+        store.restoreBackup(oldPhone.backupSnapshot())
+        assertTrue(row(store,listOf("d2d4"),localId).getBoolean("theory"))
+        val repNames=store.catalog().getJSONArray("repertoires").let { arr -> (0 until arr.length()).map { arr.getJSONObject(it).getString("name") }.toSet() }
+        assertEquals(setOf("Synthetic opening","Synthetic Local"),repNames)
+    }
 }
