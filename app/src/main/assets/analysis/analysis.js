@@ -36,7 +36,11 @@
     if(renderedTreeRevision===previous && !panelView && tab==='moves' && parent.children.length===1) {
       const button=panel.querySelector('[data-node="'+parent.id+'"]'), child=parent.children[0];
       if(button && !panel.querySelector('[data-node="'+child.id+'"]')) {
-        button.insertAdjacentHTML('afterend',moveMarkup(child,false));bindMoveNode(button.nextElementSibling);renderedTreeRevision=treeRevision;
+        // A main move may be followed by a group of alternatives. Resume
+        // after that group just as the full PGN renderer would.
+        const group=button.nextElementSibling?.matches('.variations') ? button.nextElementSibling : null;
+        (group || button).insertAdjacentHTML('afterend',moveMarkup(child,!!group));
+        renderedTreeRevision=treeRevision;
       }
     }
   }
@@ -148,33 +152,35 @@
     };
     if(options.some(move=>move.promotion))choosePromotion(from,to,options,apply);else apply();
   }
-  function clickCorrection() {
-    return clickChoice && clickChoice.current===cursor ? cursor.move : null;
-  }
-  function undoDestinationGuess(from, to) {
-    const choice=clickChoice, move=clickCorrection();
-    if(!move || from!==move.to || to!==move.from)return false;
-    const previous=cursor;
-    cursor=choice.parent;chess.load(cursor.fen);
-    // Restore the full parent FEN and study path, not a reverse piece move:
-    // captures, en passant, castling rights/rook, promotion and history survive.
-    // Only a leaf is disposable. An existing subtree stays exactly where it was.
-    if(previous.children.length===0) {
-      cursor.children=cursor.children.filter(child=>child!==previous);
-      nodeIndex.delete(previous.id);dirtyBranches.delete(previous.id);changedBranch(cursor);
+  function dragBack(from,to) {
+    const previous=cursor, parent=previous.parent;
+    if(!parent || previous.move?.to!==from || previous.move.from!==to)return false;
+    const guess=clickChoice?.current===previous ? clickChoice : null;
+    // Dragging back is a takeback, unlike Previous. Remove only the final
+    // node, never a continuation. The archive and repertoire are separate.
+    if(!previous.children.length){
+      parent.children=parent.children.filter(child=>child!==previous);
+      forgetBranch(previous);
+      changedBranch(parent);
     }
-    cursor.selectedChild=mainlineChild(cursor);
-    choice.current=null;choice.index=(choice.index+1)%choice.ranking.length;
-    ground.cancelMove();sync(null);saveStudyNow();onPositionChanged();return true;
+    parent.selectedChild=mainlineChild(parent);
+    if(guess){
+      guess.current=null;
+      guess.index=(guess.index+1)%guess.ranking.length;
+    } else clearClickChoice();
+    // Load the actual parent, including captured pieces, rook and EP rights.
+    ground.cancelMove();
+    cursor=parent;
+    chess.load(parent.fen);
+    sync(null);
+    saveStudyNow();
+    onPositionChanged();
+    return true;
   }
   if(window.InstinctaClickChess)clickInput=window.InstinctaClickChess.bindDestinationInput({element:boardEl,ground,
     enabled:()=>!loadFailed && !restoring && !gameLoading && !editingPosition() && !promotionPicker && ground.state.movable.dests!==null,
     canTap:to=>settings.smartInput && legalMoves().some(move=>move.to===to),
-    tap:destinationTap,correction:()=>cursor.move || null,undo:(from,to)=>{
-      if (!cursor.parent || cursor.move?.to!==from || cursor.move.from!==to) return false;
-      if (clickCorrection()) return undoDestinationGuess(from,to);
-      restore(cursor.parent); return true;
-    },clear:clearClickChoice});
+    tap:destinationTap,correction:()=>cursor.move || null,undo:dragBack,clear:clearClickChoice});
 
   function refreshBoardBounds(runtime, element, redraw) {
     runtime = runtime || ground;
@@ -399,12 +405,28 @@
       (!settings.enabled && (engine.error || fish.error || fish.pcError)?'<button data-engine-retry>Retry analysis</button>':'')+'</div>';
   }
   function moveMarkup(child, variationRoot) { const number = child.color === 'w' ? child.number + '.' : variationRoot ? child.number + '...' : ''; return '<button class="move ' + (child === cursor ? 'current' : '') + '" data-node="' + child.id + '">' + (number ? '<span class="no">' + number + '</span>' : '') + safe(child.san) + '</button>'; }
+  // PGN places each alternative immediately after the move it replaces. Resume
+  // the principal line outside the parentheses and repeat black's number if needed.
+  // An explicit stack keeps imported games with long forced lines safe.
   function renderMoves(node) {
-    const parts=[],stack=[node];
-    while(stack.length){const next=stack.pop();if(typeof next==='string'){parts.push(next);continue;}if(!next.children.length)continue;
-      if(next.children.length===1){parts.push(moveMarkup(next.children[0],false));stack.push(next.children[0]);}
-      else {parts.push('<div class="variations">');stack.push('</div>');for(let i=next.children.length-1;i>=0;i--){const child=next.children[i];stack.push('</div>',child,'<div class="variation">'+moveMarkup(child,true));}}
-    }return parts.join('');
+    const parts=[], stack=[{node,number:true}];
+    while(stack.length) {
+      const current=stack.pop();
+      if(typeof current==='string'){parts.push(current);continue;}
+      const children=current.node.children;
+      if(!children.length)continue;
+      const main=children[0], branched=children.length>1;
+      parts.push(moveMarkup(main,current.number));
+      stack.push({node:main,number:branched});
+      if(!branched)continue;
+      parts.push('<div class="variations">');
+      stack.push('</div>');
+      for(let i=children.length-1;i>0;i--){
+        const child=children[i];
+        stack.push(')</div>',{node:child,number:false},'<div class="variation">('+moveMarkup(child,true));
+      }
+    }
+    return parts.join('');
   }
   function movesPanel() { return root.children.length ? '<div class="moves">' + renderMoves(root) + '</div>' : '<div class="empty">Tap or drag a legal move to begin a local line.</div>'; }
   function resultPercentages(result) { const games = finiteMetric(result.games) || (finiteMetric(result.white) || 0) + (finiteMetric(result.draws) || 0) + (finiteMetric(result.black) || 0); const requested = [finiteMetric(result.white_pct), finiteMetric(result.draw_pct), finiteMetric(result.black_pct)]; const counts = [finiteMetric(result.white) || 0, finiteMetric(result.draws) || 0, finiteMetric(result.black) || 0]; const values = requested.every(value => value !== null) ? requested : counts.map(value => games > 0 ? 100 * value / games : 0); const total = values.reduce((sum, value) => sum + Math.max(0, value), 0); return total > 0 ? values.map(value => Math.max(0, value) * 100 / total) : [0, 0, 0]; }
@@ -438,8 +460,14 @@
       '<div class="source-row"><button data-source="masters" aria-pressed="' + (settings.bookSource === 'masters') + '" class="' + (settings.bookSource === 'masters' ? 'selected' : '') + '">Masters</button><button data-source="lichess" aria-pressed="' + (settings.bookSource === 'lichess') + '" class="' + (settings.bookSource === 'lichess' ? 'selected' : '') + '">Lichess</button></div>' +
       (settings.bookSource === 'lichess' ? '<div class="filter-title">Speed <small>' + safe(filterSummary(settings.bookSpeeds)) + '</small></div><div class="filter-grid filter-five">' + BOOK_SPEEDS.map(value => chip(value, value === 'correspondence' ? 'Corr.' : value[0].toUpperCase() + value.slice(1), settings.bookSpeeds.includes(value))).join('') + '</div><div class="filter-title">Rating <small>' + safe(filterSummary(settings.bookRatings)) + '</small></div><div class="filter-grid filter-five">' + BOOK_RATINGS.map(value => chip(value, value, settings.bookRatings.includes(value))).join('') + '</div>' : '') + '</div>';
     if (panelView === 'confirmDelete') return '<div class="panel-view"><p>Delete the current branch?</p><div class="panel-buttons"><button data-confirm-delete>Delete</button><button data-cancel-delete>Keep</button></div></div>';
-    if (panelView === 'variationActions') return '<div class="panel-view"><div class="panel-readout"><span>Variation</span><b>' + safe(variationTarget && variationTarget.san || '') + '</b></div><div class="panel-buttons panel-buttons-stack"><button data-promote-variation>Promote to main line</button><button data-delete-variation>Delete variation</button><button data-cancel-variation>Cancel</button></div></div>';
-    return '<div class="panel-view"><div class="panel-buttons panel-buttons-stack"><button data-editor>Board editor</button>' + (studyContext.editedPosition ? '<button data-source-board>Return to saved board</button>' : '') + '<button data-reset>New / reset</button><button data-delete' + (cursor.parent ? '' : ' disabled') + '>Delete current branch</button></div></div>';
+    if(panelView==='confirmReset')return '<div class="panel-view"><p>Reset this board?</p><div class="panel-buttons"><button data-confirm-reset>Reset</button><button data-keep>Keep</button></div></div>';
+    return '<div class="panel-view board-menu"><div class="panel-buttons panel-buttons-stack">'+
+      '<button data-editor>Board editor</button>'+
+      (studyContext.editedPosition?'<button data-source-board>Return to saved board</button>':'')+
+      '<button data-reset>New / reset</button>'+
+      '<button data-delete'+(cursor.parent?'':' disabled')+'>Delete current branch</button>'+
+      '<div class="jump"><button data-first'+(cursor.parent?'':' disabled')+'>First move</button>'+
+      '<button data-last'+(mainlineChild(cursor)?'':' disabled')+'>Last move</button></div></div></div>';
   }
   function heading() {
     const both=fish.server && fish.local!=='off', scores=[];
@@ -490,13 +518,152 @@
     } else if (panelView === 'bookSettings') {
       panel.querySelectorAll('[data-source]').forEach(button => button.onclick = () => { const source = button.dataset.source; if (source === settings.bookSource) return; settings.bookSource = source; persistBookSettings(); renderPanel(); });
       panel.querySelectorAll('[data-filter]').forEach(button => button.onclick = () => { const raw = button.dataset.filter, rating = BOOK_RATINGS.includes(Number(raw)), values = rating ? settings.bookRatings : settings.bookSpeeds, value = rating ? Number(raw) : raw, index = values.indexOf(value); if (index >= 0) values.splice(index, 1); else values.push(value); const allowed = rating ? BOOK_RATINGS : BOOK_SPEEDS; values.splice(0, values.length, ...orderedSelection(values, allowed)); persistBookSettings(); renderPanel(); });
-    } else if (panelView === 'study') { panel.querySelector('[data-editor]').onclick = () => openBoardEditor(true); const sourceBoard = panel.querySelector('[data-source-board]'); if(sourceBoard)sourceBoard.onclick = returnToSavedBoard; panel.querySelector('[data-reset]').onclick = () => { panelView = null; resetStudy(); }; const remove = panel.querySelector('[data-delete]'); if (!remove.disabled) remove.onclick = () => { panelView = 'confirmDelete'; renderPanel(); }; }
+    } else if (panelView === 'study') {
+      panel.querySelector('[data-editor]').onclick=()=>openBoardEditor(true);
+      const sourceBoard=panel.querySelector('[data-source-board]');
+      if(sourceBoard)sourceBoard.onclick=returnToSavedBoard;
+      panel.querySelector('[data-reset]').onclick=()=>openPanelView('confirmReset');
+      panel.querySelector('[data-delete]').onclick=()=>openPanelView('confirmDelete');
+      panel.querySelector('[data-first]').onclick=()=>{panelView=null;restore(root);};
+      panel.querySelector('[data-last]').onclick=()=>{
+        let end=cursor;
+        while(mainlineChild(end))end=mainlineChild(end);
+        panelView=null;
+        restore(end);
+      };
+    } else if(panelView==='confirmReset') {
+      panel.querySelector('[data-confirm-reset]').onclick=()=>{panelView=null;resetStudy();};
+      panel.querySelector('[data-keep]').onclick=closePanelView;
+    }
     else if (panelView === 'confirmDelete') { panel.querySelector('[data-confirm-delete]').onclick = () => { panelView = null; deleteCurrentBranch(); }; panel.querySelector('[data-cancel-delete]').onclick = closePanelView; }
-    else if (panelView === 'variationActions') { panel.querySelector('[data-promote-variation]').onclick = promoteVariation; panel.querySelector('[data-delete-variation]').onclick = deleteVariation; panel.querySelector('[data-cancel-variation]').onclick = closePanelView; }
   }
-  function bindMoveNode(button) { let held = false, timer = null; const stop = () => { if (timer) clearTimeout(timer); timer = null; }; button.onpointerdown = event => { if (event.pointerType === 'mouse' && event.button !== 0) return; stop(); held = false; const target = findNode(Number(button.dataset.node)); if (!target || !target.parent || target.parent.children.length < 2) return; timer = setTimeout(() => { held = true; variationTarget = target; openPanelView('variationActions'); }, 480); }; button.onpointerup = button.onpointercancel = button.onpointerleave = stop; button.oncontextmenu = event => event.preventDefault(); button.onclick = event => { if (held) { event.preventDefault(); held = false; return; } restore(findNode(Number(button.dataset.node))); }; }
-  function navigationControls() { const prev=document.querySelector('[data-action="prev"]'),next=document.querySelector('[data-action="next"]'),mainline=document.querySelector('[data-action="mainline"]');prev.disabled=!cursor.parent;next.disabled=!mainlineChild(cursor);mainline.disabled=!navigationIntersection();mainline.setAttribute('aria-label',tab==='repertoire'?'Return to intersection':'Return to mainline'); }
-  function renderPanel() { if(!gameLoading && !panelView && tab==='moves' && renderedTreeRevision===treeRevision && panel.querySelector('.moves')) { panel.querySelector('.move.current')?.classList.remove('current');panel.querySelector('[data-node="'+cursor.id+'"]')?.classList.add('current');document.querySelector('.game-title small').textContent=(cursor.san || privacy.subtitle(studyContext.subtitle))+' · '+(chess.turn()==='w'?'White to move':'Black to move');heading();navigationControls();return; } if (gameLoading) { panel.innerHTML = '<div class="empty" role="status">Loading game…</div>'; heading(); for(const name of ['prev','next','mainline']) document.querySelector('[data-action="'+name+'"]').disabled = true; return; }  if (panelView === 'repertoireSettings' && repertoirePanel && repertoirePanel.hasEditorFocus()) { heading(); return; } const preserveEngine = !panelView && tab === 'engine' ? { offsets:new Map([...panel.querySelectorAll('[data-scroll]')].map(el=>[el.dataset.scroll,el.scrollTop])), scrollTop: panel.scrollTop, focusedPv: document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.pv : null } : null; const info = '<div class="empty"><b>Turn:</b> ' + (chess.turn() === 'w' ? 'White' : 'Black') + '<br><b>FEN:</b> ' + safe(chess.fen()) + '<br><b>Leela:</b> ' + safe(engine.status) + '</div>'; document.querySelector('.game-title small').textContent = (cursor.san || privacy.subtitle(studyContext.subtitle)) + ' · ' + (engine.status === 'disconnected' ? 'PC disconnected' : chess.turn() === 'w' ? 'White to move' : 'Black to move'); panel.innerHTML = panelView ? panelViewHtml() : tab === 'engine' ? enginePanel() : tab === 'moves' ? movesPanel() : tab === 'book' ? bookPanel() : tab === 'repertoire' ? (repertoirePanel ? privacy.html(repertoirePanel.html()) : '') : tab === 'info' ? info : '<div class="chart-blank" aria-label="Chart intentionally empty"></div>'; heading(); const retry=panel.querySelector('[data-engine-retry]');if(retry)retry.onclick=()=>scheduleAnalysis(); if (panelView) bindPanelView(); if (!panelView && tab === 'repertoire' && repertoirePanel) repertoirePanel.bind(panel); if(!panelView && tab==='moves')renderedTreeRevision=treeRevision;panel.querySelectorAll('[data-node]').forEach(bindMoveNode); panel.querySelectorAll('[data-uci]').forEach(button => button.onclick = () => playExplorerMove(button.dataset.uci)); panel.querySelectorAll('[data-pv]').forEach(button => button.onclick = () => playUci(button.dataset.pvUci)); if (preserveEngine) { for(const el of panel.querySelectorAll('[data-scroll]'))el.scrollTop=preserveEngine.offsets.get(el.dataset.scroll)||0; panel.scrollTop = preserveEngine.scrollTop; if (preserveEngine.focusedPv != null) { const focused = panel.querySelector('[data-pv="' + preserveEngine.focusedPv + '"]'); if (focused) { focused.focus({ preventScroll:true }); panel.scrollTop = preserveEngine.scrollTop; } } } const prev = document.querySelector('[data-action="prev"]'), next = document.querySelector('[data-action="next"]'), mainline = document.querySelector('[data-action="mainline"]'); prev.disabled = !cursor.parent; next.disabled = !mainlineChild(cursor); mainline.disabled = !navigationIntersection(); mainline.setAttribute('aria-label',tab==='repertoire'?'Return to intersection':'Return to mainline'); }
+  // One listener set for the whole notation, including incrementally appended moves.
+  let holdTimer, heldMove, menuSerial=0;
+  function stopHold(){ clearTimeout(holdTimer); }
+  function promotionRoot(node) {
+    for(let n=node;n?.parent;n=n.parent)if(mainlineChild(n.parent)!==n)return n;
+    return null;
+  }
+  panel.addEventListener('pointerdown',event=>{
+    stopHold();
+    heldMove=null;
+    const move=event.target.closest('.move[data-node]');
+    if(!move || event.button!==0 || !event.isPrimary)return;
+    const node=findNode(Number(move.dataset.node));
+    if(!node?.parent)return;
+    holdTimer=setTimeout(()=>{
+      if(!move.isConnected || tab!=='moves' || panelView || gameLoading || !native()?.variationMenu)return;
+      heldMove=move;
+      variationTarget={node,serial:++menuSerial,revision:treeRevision,at:cursor};
+      native().variationMenu(menuSerial,node.san,!!promotionRoot(node));
+    },480);
+  });
+  for(const name of ['pointerup','pointercancel','pointerleave','scroll'])panel.addEventListener(name,stopHold);
+  panel.addEventListener('pointerout',event=>{
+    const button=event.target.closest('.move');
+    if(button && !button.contains(event.relatedTarget))stopHold();
+  });
+  panel.addEventListener('contextmenu',event=>{if(event.target.closest('.move'))event.preventDefault();});
+  panel.addEventListener('click',event=>{
+    const move=event.target.closest('.move[data-node]');
+    if(move && move!==heldMove)restore(findNode(Number(move.dataset.node)));
+  });
+  function variationAction(serial,action) {
+    const target=variationTarget;
+    if(!target || target.serial!==serial)return;
+    variationTarget=null;
+    heldMove=null;
+    const {node,revision,at}=target;
+    if(gameLoading || editingPosition() || tab!=='moves' || panelView || at!==cursor ||
+       revision!==treeRevision || findNode(node.id)!==node)return;
+    if(action==='delete')deleteVariation(node);
+    if(action==='promote')promoteVariation(promotionRoot(node));
+  }
+  function navigationControls() {
+    const button=name=>document.querySelector('[data-action="'+name+'"]');
+    const next=button('next'), mainline=button('mainline');
+    button('prev').disabled = !cursor.parent;
+    next.disabled = !mainlineChild(cursor);
+    mainline.disabled = !navigationIntersection();
+    mainline.setAttribute('aria-label',tab==='repertoire'?'Return to intersection':'Return to mainline');
+  }
+  function showCursor(rebuilt) {
+    const current=panel.querySelector('.move.current');
+    // Background analysis must not scroll the user back to the same ply.
+    if(!rebuilt && current && Number(current.dataset.node)===cursor.id)return;
+    current?.classList.remove('current');
+    const active=panel.querySelector('[data-node="'+cursor.id+'"]');
+    if(!active){panel.scrollTop=0;return;}
+    active.classList.add('current');
+    // Keep rapid navigation to one layout read per frame.
+    cancelAnimationFrame(revealFrame);
+    revealFrame=requestAnimationFrame(()=>{
+      if(active.isConnected && active.classList.contains('current'))active.scrollIntoView({block:'nearest'});
+    });
+  }
+  let revealFrame=0;
+  function renderPanel() {
+    heading();
+    if(gameLoading) {
+      panel.innerHTML='<div class="empty" role="status">Loading game…</div>';
+      for(const name of ['prev','next','mainline'])document.querySelector('[data-action="'+name+'"]').disabled=true;
+      return;
+    }
+    navigationControls();
+    if(panelView==='repertoireSettings' && repertoirePanel?.hasEditorFocus())return;
+    if(panelView) {
+      panel.innerHTML=panelViewHtml();
+      bindPanelView();
+      return;
+    }
+    switch(tab){
+      case 'moves': {
+        const rebuild=renderedTreeRevision!==treeRevision || !panel.querySelector('.moves');
+        if(rebuild){
+          panel.innerHTML=movesPanel();
+          renderedTreeRevision=treeRevision;
+        }
+        showCursor(rebuild);
+        break;
+      }
+      case 'engine': {
+        const offsets=new Map();
+        const focus=document.activeElement?.dataset.pv, top=panel.scrollTop;
+        for(const row of panel.querySelectorAll('[data-scroll]'))offsets.set(row.dataset.scroll,row.scrollTop);
+        panel.innerHTML=enginePanel();
+        const retry=panel.querySelector('[data-engine-retry]');
+        if(retry)retry.onclick=()=>scheduleAnalysis();
+        for(const item of panel.querySelectorAll('[data-pv]'))item.onclick=()=>playUci(item.dataset.pvUci);
+        for(const row of panel.querySelectorAll('[data-scroll]'))row.scrollTop=offsets.get(row.dataset.scroll)||0;
+        if(focus!=null)panel.querySelector('[data-pv="'+focus+'"]')?.focus({preventScroll:true});
+        panel.scrollTop=top;
+        break;
+      }
+      case 'book':
+        panel.innerHTML=bookPanel();
+        break;
+      case 'repertoire':
+        panel.innerHTML=repertoirePanel?privacy.html(repertoirePanel.html()):'';
+        repertoirePanel?.bind(panel);
+        break;
+      case 'info': {
+        const fen=chess.fen({forceEnpassantSquare:true});
+        panel.innerHTML='<div class="position-info"><b>'+(chess.turn()==='w'?'White':'Black')+' to move</b>'+
+          '<span>Leela · '+safe(engine.status)+'</span><code>'+safe(fen)+'</code>'+
+          '<button data-copy-fen>Copy FEN</button><button data-edit-position>Board editor</button></div>';
+        panel.querySelector('[data-edit-position]').onclick=()=>openBoardEditor(true);
+        panel.querySelector('[data-copy-fen]').onclick=e=>{
+          e.currentTarget.textContent=native()?.copyPositionFen?.(fen)?'Copied':'Copy failed';
+        };
+        break;
+      }
+      default: panel.innerHTML='<div class="chart-blank" aria-label="Chart intentionally empty"></div>';
+    }
+    // Both Stockfish PVs and opening-explorer rows carry a UCI move.
+    if(tab==='book' || tab==='engine') {
+      for(const item of panel.querySelectorAll('[data-uci]'))item.onclick=()=>playExplorerMove(item.dataset.uci);
+    }
+  }
   function findNode(id) { if(nodeIndex.has(id))return nodeIndex.get(id);const pending=[root];while(pending.length){const n=pending.pop();nodeIndex.set(n.id,n);pending.push(...n.children);}return nodeIndex.get(id) || null; }
   function forgetBranch(node) { const pending=[node];while(pending.length){const n=pending.pop();nodeIndex.delete(n.id);dirtyBranches.delete(n.id);pending.push(...n.children);} }
   function mainlineIntersection(node) { for (let branch = node; branch && branch.parent; branch = branch.parent) if (mainlineChild(branch.parent) !== branch) return branch.parent; return null; }
@@ -609,8 +776,28 @@
   }
   function openPanelView(kind) { if (wrap.classList.contains('expanded')) { wrap.classList.remove('expanded'); refreshBoardBounds(); scheduleStudySave(); } panelView = kind; if (kind === 'repertoireSettings' && repertoirePanel) repertoirePanel.beginSettings(); renderPanel(); }
   function deleteCurrentBranch() { if (!cursor.parent) return; const parent = cursor.parent; parent.children = parent.children.filter(child => child !== cursor); forgetBranch(cursor);changedBranch(parent);parent.selectedChild = mainlineChild(parent); restore(parent); }
-  function promoteVariation() { const target = variationTarget, parent = target && target.parent; if (!parent) return closePanelView(); const index = parent.children.indexOf(target); if (index > 0) { parent.children.splice(index, 1); parent.children.unshift(target); changedBranch(parent); } parent.selectedChild = target; variationTarget = null; panelView = null; saveStudyNow(); renderPanel(); }
-  function deleteVariation() { const target = variationTarget, parent = target && target.parent; if (!parent) return closePanelView(); const containsCursor = (() => { for (let node = cursor; node; node = node.parent) if (node === target) return true; return false; })(); parent.children = parent.children.filter(child => child !== target); forgetBranch(target);changedBranch(parent);parent.selectedChild = mainlineChild(parent); variationTarget = null; panelView = null; if (containsCursor) restore(parent); else { saveStudyNow(); renderPanel(); } }
+  function promoteVariation(target) {
+    if(!target)return;
+    const parent=target.parent, index=parent.children.indexOf(target);
+    if(index<=0)return;
+    parent.children.splice(index,1);
+    parent.children.unshift(target);
+    parent.selectedChild=target;
+    changedBranch(parent);
+    saveStudyNow();
+    renderPanel();
+  }
+  function deleteVariation(target) {
+    const parent=target.parent;
+    parent.children=parent.children.filter(child=>child!==target);
+    forgetBranch(target);
+    changedBranch(parent);
+    parent.selectedChild=mainlineChild(parent);
+    clearClickChoice();
+    for(let n=cursor;n;n=n.parent)if(n===target)return restore(parent);
+    saveStudyNow();
+    renderPanel();
+  }
   function resetStudy() { if(!saveStudyNow())return; const editedPosition = !!studyContext.editedPosition; stopGameLoad(); if(repertoirePanel)repertoirePanel.setActive(analysisActive,false); restoring = true; resetTransport(); resetRoot(START_FEN, { gameId:null, editedPosition, initialFen:START_FEN, title:editedPosition?'Edited position':'Local analysis', subtitle:'Starting position' }); wrap.classList.remove('orientation-black'); wrap.classList.add('orientation-white'); if (ground.state.orientation === 'black') ground.toggleOrientation(); sync(null); restoring = false; saveStudyNow(); onPositionChanged(); }
   function showMenu() { openPanelView('study'); }
 
@@ -650,6 +837,8 @@
   }
 
   window.InstinctaZero = window.InstinctaZero || {};
+  window.InstinctaZero.variationAction=variationAction;
+  window.InstinctaZero.resumePosition=()=>({fen:chess.fen(),orientation:ground.state.orientation});
   window.InstinctaZero.onStockfishDownload = (key,ok) => {
     fishOptions();
     fish.pendingPack=null;

@@ -1,10 +1,18 @@
 # InstinctaZero Android
 
+**0.9.1 preview:** Install as an update, without uninstalling. The compact analysis
+bar and bottom buttons follow 0.8.28. In Moves, the main continuation runs outside
+parentheses. Hold a move for the Android variation menu. Use More for first/last
+move and the board editor. Drag a piece back to its starting square to take back
+a leaf; at a move with continuations this simply steps back. Previous never
+removes a move. These actions edit the analysis tree, not the original game or
+the repertoire.
+
 **0.8.20:** Use the existing **analysis gear → Leela / Stockfish** for engine selection, independent PV counts, Leela nodes and Stockfish depth. The engine tab keeps Stockfish above Leela with independently scrollable lines. Default CI runs quick checks; trigger **Repertoire workspace** manually for the full device-layout and native matrix.
 
 Open **Analysis board → settings gear** for independent Leela, PC Stockfish 19, and phone Stockfish 19 controls. Phone Lite (~1.9 MB) and Full (~99 MB) are optional single-threaded [Stockfish.js 19 downloads](https://github.com/nmrugg/stockfish.js/releases/tag/v19.0.1), not APK contents. Once installed they run offline in a local worker. Off retains the download. Full needs more memory. When several engines return lines, arrows use Leela first, then PC Stockfish, then phone Stockfish. Stockfish alternatives are weighted by evaluation, not visits. Tapping an arrow's destination uses that displayed root move, including an inherited reply.
 
-Games pages read completed-game summaries directly from Lichess; only opening a game requests its moves. The PC archive still syncs in the background and is a fallback. PC analysis of a very recent game waits for the archive; local analysis does not. For direct Explorer reads, open **Account / PC → Connect opening book directly to Lichess**, and authorize the same selected account in the browser. Without a phone authorization the book keeps using the PC. The phone checks for ongoing games before direct explorer reads. Lichess rate limits and network latency still apply.
+Games pages read completed-game summaries directly from Lichess; only opening a game requests its moves. The PC archive still syncs in the background and is a fallback. PC analysis of a very recent game waits for the archive; local analysis does not. For direct Explorer reads, open **Account / PC → Connect opening book**, and authorize the same selected account in the browser. Without a phone authorization the book keeps using the PC. The phone checks for ongoing games before direct explorer reads. Lichess rate limits and network latency still apply.
 
 Version **0.8.13** adds offline destination-tap move input. Drag a guessed piece
 back to undo, then tap its destination again to try the next legal origin.

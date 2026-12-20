@@ -67,7 +67,7 @@ test('destination gestures preserve selection, cancel movement/multitouch and ma
 async function controller(fen=new Chess().fen()) {
   const source=await readFile(new URL('../../app/src/main/assets/analysis/analysis.js',import.meta.url),'utf8');
   const take=(name,end)=>source.slice(source.indexOf('  function '+name),source.indexOf(end,source.indexOf('  function '+name)+1));
-  const functions=['color','history','legalMoves','legalDests','sync','mainlineChild','remember','commitMove','clearClickChoice','recentClickHistory','destinationTap','clickCorrection'].map(name=>take(name,'\n  function ')).join('\n')+take('undoDestinationGuess','\n  if(window.InstinctaClickChess)');
+  const functions=['color','history','legalMoves','legalDests','sync','mainlineChild','remember','commitMove','clearClickChoice','recentClickHistory','destinationTap','forgetBranch'].map(name=>take(name,'\n  function ')).join('\n')+take('dragBack','\n  if(window.InstinctaClickChess)');
   const make=new Function('Chess','model','fen','EngineCache',`
     const chess=new Chess(fen),root={id:0,fen:chess.fen(),children:[],parent:null};
     const visibleRank=()=>null;
@@ -80,7 +80,7 @@ async function controller(fen=new Chess().fen()) {
       saveStudyNow=()=>{saves.push({cursor:history(),children:root.children.map(n=>({uci:n.move.from+n.move.to,children:n.children.length}))});},
       choosePromotion=(from,to,options,apply)=>{promotion=apply;};
     ${functions}
-    return {tap:destinationTap,commit:commitMove,root,saves,ranks,undo:undoDestinationGuess,
+    return {tap:destinationTap,commit:commitMove,root,saves,ranks,undo:dragBack,
       choice:()=>clickChoice,fen:()=>chess.fen(),history,recent:recentClickHistory,
       current:()=>cursor,promote:p=>promotion(p),
       evidence:data=>inputEvidence.remember(chess.fen(),settings.backend,legalMoves(),data),

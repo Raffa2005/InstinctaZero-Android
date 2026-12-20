@@ -2,75 +2,149 @@ package com.instinctazero.android
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.LinearLayout.LayoutParams
 import android.widget.ScrollView
 import android.widget.TextView
 
-/** Shared native menu language: grouped destinations, generous touch targets, quiet icons. */
+/** The same type, symbols and hit areas on the home screen, drawer, library and sheets. */
 internal class WorkspaceMenu(private val context: Context) {
-    private val font = Typeface.createFromAsset(context.assets,"analysis/fonts/fontawesome-webfont.ttf")
-    private fun dp(n: Int) = (n*context.resources.displayMetrics.density+.5f).toInt()
+    private val symbols by lazy { Typeface.createFromAsset(context.assets, "analysis/fonts/fontawesome-webfont.ttf") }
+    private val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    private val ripple = ColorStateList.valueOf(0x33c4af75)
+    val gold = 0xffd0b779.toInt()
+    val surface = 0xff353532.toInt()
+    val highlight = 0xff464134.toInt()
+    fun dp(value: Int) = (value * context.resources.displayMetrics.density + .5f).toInt()
+
+    fun round(fill: Int, radius: Int = 16) = GradientDrawable().apply {
+        setColor(fill)
+        cornerRadius = dp(radius).toFloat()
+    }
+    fun feedback(fill: Int = Color.TRANSPARENT, radius: Int = 12) =
+        RippleDrawable(ripple, round(fill, radius), round(Color.WHITE, radius))
+
+    fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    fun strip() = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+    fun scroll(content: View) = ScrollView(context).apply {
+        isFillViewport = true
+        isVerticalScrollBarEnabled = false
+        addView(content)
+    }
     fun text(label: String, size: Float = 16f, muted: Boolean = false) = TextView(context).apply {
-        text=label; textSize=size; setTextColor(if(muted)0xffaaa9a2.toInt() else 0xffeeeeea.toInt())
+        text = label
+        textSize = size
+        setTextColor(if (muted) 0xffbbb8af.toInt() else 0xfff0eee9.toInt())
     }
-    fun column() = LinearLayout(context).apply { orientation=LinearLayout.VERTICAL }
-    fun section(label: String) = text(label,16f).apply {
-        typeface=Typeface.DEFAULT_BOLD; setPadding(0,dp(14),0,dp(6))
+    fun title(label: String, size: Float = 16f) = text(label, size).apply { typeface = medium }
+    fun section(label: String) = title(label, 15f).apply {
+        setPadding(dp(6), dp(16), dp(6), dp(9))
     }
-    fun row(icon: String, title: String, subtitle: String? = null, action: () -> Unit): View = LinearLayout(context).apply {
-        orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL
-        setPadding(dp(14),dp(12),dp(12),dp(12)); minimumHeight=dp(if(subtitle==null)52 else 76)
-        background=RippleDrawable(ColorStateList.valueOf(0x33c4af75),GradientDrawable().apply {
-            setColor(0xff32332f.toInt()); cornerRadius=dp(10).toFloat()
-        },null)
-        isClickable=true; isFocusable=true; contentDescription=listOfNotNull(title,subtitle).joinToString(". ")
-        addView(text(icon,20f).apply { typeface=font; gravity=Gravity.CENTER; setTextColor(0xffc4af75.toInt()); importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO },LinearLayout.LayoutParams(dp(32),dp(40)).apply { marginEnd=dp(12) })
-        addView(column().apply {
-            addView(text(title,17f).apply { typeface=Typeface.DEFAULT_BOLD })
-            if(subtitle!=null) addView(text(subtitle,13f,true).apply { setPadding(0,dp(3),0,0) })
-        },LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
-        addView(text("\uf105",16f,true).apply { typeface=font; gravity=Gravity.END; importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO },LinearLayout.LayoutParams(dp(20),dp(30)))
+    fun glyph(symbol: String, size: Float = 18f) = text(symbol, size).apply {
+        typeface = symbols
+        gravity = Gravity.CENTER
+        setTextColor(gold)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    fun iconButton(symbol: String, label: String, action: () -> Unit) = glyph(symbol, 20f).apply {
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        contentDescription = label
+        setTextColor(0xffdddcd8.toInt())
+        background = feedback(radius = 24)
+        isFocusable = true
         setOnClickListener { action() }
-        layoutParams=LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin=dp(5) }
     }
-    fun scroll(content: View) = ScrollView(context).apply { isFillViewport=true; addView(content) }
-    fun home(paired: Boolean, connection: String, analysis: () -> Unit, games: () -> Unit,
-        library: () -> Unit, repertoire: () -> Unit, profile: () -> Unit, editor: () -> Unit, privacy: View? = null): View = scroll(column().apply {
-        setPadding(dp(16),dp(14),dp(16),dp(18))
-        fun surface(color:Int,radius:Int)=GradientDrawable().apply { setColor(color);cornerRadius=dp(radius).toFloat() }
-        fun group(entries:List<View>) {
-            addView(View(context),LinearLayout.LayoutParams(1,dp(12)))
-            addView(column().apply {
-                background=surface(0xff323330.toInt(),14);clipToOutline=true
-                for((i,entry) in entries.withIndex()) {
-                    if(i>0)addView(View(context).apply { setBackgroundColor(0xff454540.toInt()) },
-                        LinearLayout.LayoutParams(-1,dp(1)).apply { marginStart=dp(58);marginEnd=dp(12) })
-                    entry.background=RippleDrawable(ColorStateList.valueOf(0x33c4af75),null,surface(-1,6))
-                    addView(entry,LinearLayout.LayoutParams(-1,-2))
-                }
-            })
+    fun button(label: String, active: Boolean = false, action: () -> Unit) = title(label, 15f).apply {
+        background = feedback(if (active) highlight else surface)
+        if (active) setTextColor(0xffefcf89.toInt())
+        setPadding(dp(9), dp(4), dp(9), dp(4))
+        gravity = Gravity.CENTER
+        isFocusable = true
+        setOnClickListener { action() }
+    }
+
+    /** Grouped rows share one rounded outline, not a stack of outlined buttons. */
+    fun group(vararg rows: View) = column().apply {
+        background = round(surface)
+        clipToOutline = true
+        rows.forEachIndexed { index, item ->
+            if (index > 0) addView(View(context).apply { setBackgroundColor(0x22e6dfce) },
+                LayoutParams(MATCH_PARENT, 1).apply { marginStart = dp(54); marginEnd = dp(16) })
+            item.background = feedback(radius = 0)
+            addView(item, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
-        addView(row("\uf201","Analysis board",null,analysis).apply {
-            background=RippleDrawable(ColorStateList.valueOf(0x33c4af75),surface(0xff423e33.toInt(),14).apply {
-                setStroke(dp(1),0xff6d6247.toInt()) },null)
-        })
+        layoutParams = LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(12) }
+    }
+    fun row(icon: String, title: String, subtitle: String? = null, forward: Boolean = true,
+            action: () -> Unit): LinearLayout = strip().apply {
+        isFocusable = true
+        contentDescription = listOfNotNull(title, subtitle).joinToString(". ")
+        minimumHeight = dp(if (subtitle == null) 60 else 74)
+        setPadding(dp(12), dp(8), dp(12), dp(8))
+        background = feedback(surface, 16)
+        addView(glyph(icon), LayoutParams(dp(30), dp(36)).apply { marginEnd = dp(12) })
         addView(column().apply {
-            background=surface(0xff323330.toInt(),14);clipToOutline=true
-            for(entry in listOf(row("\uf044","Board editor",null,editor),row("\uf009","Games",
-                if(paired)null else "PC not paired",games))) {
-                entry.background=RippleDrawable(ColorStateList.valueOf(0x33c4af75),null,surface(-1,6))
-                addView(entry,LinearLayout.LayoutParams(-1,-2))
-            }
+            addView(this@WorkspaceMenu.title(title))
+            if (!subtitle.isNullOrBlank()) addView(text(subtitle, 13f, true).apply {
+                setPadding(0, dp(2), 0, 0)
+            })
+        }, LayoutParams(0, WRAP_CONTENT, 1f))
+        if (forward) addView(glyph("\uf105", 15f).apply { setTextColor(0xffaba89e.toInt()) },
+            LayoutParams(dp(15), dp(32)))
+        setOnClickListener { action() }
+        layoutParams = LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(7) }
+    }
+
+    fun header(label: String, home: Boolean, navigate: () -> Unit, gamesBoard: (() -> Unit)?) = strip().apply {
+        setBackgroundColor(0xff222222.toInt())
+        setPadding(dp(4), 0, dp(8), 0)
+        addView(iconButton(if (home) "\uf0c9" else "\uf104",
+            if (home) "Open menu" else "Back", navigate).apply { if (!home) textSize = 26f },
+            LayoutParams(dp(48), dp(48)))
+        fun logo() = ImageView(context).apply {
+            setImageResource(R.drawable.instinctazero_logo)
+            background = round(Color.WHITE, 9)
+            clipToOutline = true
+        }
+        if (home) addView(logo(), LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(10) })
+        addView(title(label, 18f).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LayoutParams(0, dp(56), 1f))
+        if (gamesBoard != null) addView(logo().apply {
+            contentDescription = "Open analysis board"
+            isFocusable = true
+            setOnClickListener { gamesBoard() }
+        }, LayoutParams(dp(38), dp(38)))
+    }
+
+    fun home(paired: Boolean, connection: String, analysis: () -> Unit, games: () -> Unit,
+             library: () -> Unit, repertoire: () -> Unit, profile: () -> Unit, editor: () -> Unit,
+             privacy: View? = null, preview: GameThumbnailView? = null): View = scroll(column().apply {
+        setPadding(dp(16), dp(14), dp(16), dp(16))
+        addView(row("\uf201", "Analysis board", forward = preview == null, action = analysis).apply {
+            minimumHeight = dp(64)
+            background = feedback(highlight, 17)
+            if (preview != null) addView(preview.apply {
+                background = round(highlight, 6)
+                clipToOutline = true
+            }, LayoutParams(dp(48), dp(48)))
         })
-        group(listOf(row("\uf02d","Repertoire library",null,library),
-            row("\uf279","Repertoire board",null,repertoire)))
-        group(listOf(row("\uf108","Account / PC",connection,profile)))
-        privacy?.let { addView(it) }
+        addView(group(row("\uf044", "Board editor", action = editor),
+            row("\uf009", "Games", if (paired) null else "PC not paired", action = games)))
+        addView(group(row("\uf02d", "Repertoire library", action = library),
+            row("\uf279", "Repertoire board", action = repertoire)))
+        addView(group(row("\uf108", "Account / PC", connection, action = profile)))
+        if (privacy != null) addView(privacy)
     })
 }

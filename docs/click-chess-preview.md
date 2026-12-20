@@ -14,8 +14,9 @@ Settings → One tap disables destination input and remembers that choice.
 
 Undo restores the parent FEN and study path, including captures, en passant,
 castling rights and the rook, counters, promotions and the previous-two-ply model
-context. A corrected leaf is removed and the undo is saved immediately, even
-before the next tap. A nonleaf and all its descendants stay intact. Forward
+context. Drag-back removes a leaf immediately, including after reopening or
+when One tap is off. At a nonleaf it just steps back, preserving the whole subtree.
+The Previous button always navigates without pruning. Forward
 navigation still follows the canonical first child. No source game or PGN changes.
 
 The cycling state belongs to the controller, not the model. It is cleared on

@@ -1,7 +1,6 @@
 package com.instinctazero.android
 
 import android.annotation.SuppressLint
-import android.content.res.ColorStateList
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -9,7 +8,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Build
 import android.view.Gravity
@@ -24,7 +22,6 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -251,6 +248,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        moveDialog?.dismiss()
+        moveDialog = null
         if (::nativeBridge.isInitialized) nativeBridge.close()
         if (::webView.isInitialized) {
             webView.removeJavascriptInterface(NativeAnalysisBridge.JS_OBJECT)
@@ -520,6 +519,7 @@ class MainActivity : ComponentActivity() {
     private fun renderNativeScreen() {
         rememberPrivateAccounts(JSONObject(nativeBridge.getConnectionState()))
         if (navigation.screen != ShellScreen.GAMES) archiveAdapter = null
+        homeBoard = null
         nativeLayer.removeAllViews()
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -544,65 +544,88 @@ class MainActivity : ComponentActivity() {
         if (navigation.drawerOpen) nativeLayer.addView(drawerOverlay(), matchFrame())
     }
 
-    private fun nativeHeader(): View = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(4.dp, 0, 10.dp, 0)
-        setBackgroundColor(HEADER_BACKGROUND)
-        val childScreen = navigation.screen in listOf(ShellScreen.PROFILE,ShellScreen.GAMES,ShellScreen.REPERTOIRES)
-        val leading = shellButton(if (childScreen) "‹" else "☰", 25f).apply {
-            contentDescription = if (childScreen) "Back to home" else "Open menu"
-            setOnClickListener {
-                if (navigation.screen==ShellScreen.REPERTOIRES && (repertoireLibrary.editing || repertoireLibrary.backupsOpen)) handleShellBack()
-                else if (childScreen) showHomeScreen()
-                else { navigation.openDrawer(); renderNativeScreen() }
+    private val ui by lazy { WorkspaceMenu(this) }
+    private var moveDialog: android.app.Dialog? = null
+
+    internal fun showVariationMenu(serial: Int, san: String, canPromote: Boolean) {
+        if (isFinishing || isDestroyed || navigation.screen != ShellScreen.ANALYSIS) return
+        moveDialog?.dismiss()
+        moveDialog = variationMenu(this, ui, san.take(16), canPromote) { action ->
+            if (!isDestroyed && !isFinishing && navigation.screen == ShellScreen.ANALYSIS) {
+                webView.evaluateJavascript("window.InstinctaZero?.variationAction($serial,'$action')", null)
             }
         }
-        addView(leading, LinearLayout.LayoutParams(48.dp, 56.dp))
-        if (navigation.screen == ShellScreen.GAMES) {
-            addView(TextView(this@MainActivity).apply {
-                text = "●"
-                textSize = 12f
-                setTextColor(0xff9b9b9b.toInt())
-                gravity = Gravity.CENTER
-                contentDescription = "Account online status"
-            }, LinearLayout.LayoutParams(24.dp, 32.dp))
-        } else {
-            addView(ImageView(this@MainActivity).apply {
-                setImageResource(com.instinctazero.android.R.drawable.instinctazero_logo)
-                scaleType = ImageView.ScaleType.CENTER_INSIDE
-                contentDescription = null
-            }, LinearLayout.LayoutParams(32.dp, 32.dp).apply { marginEnd = 8.dp })
+    }
+
+    private fun nativeHeader(): View {
+        val home = navigation.screen == ShellScreen.HOME
+        val title = when (navigation.screen) {
+            ShellScreen.GAMES -> privacy.account(archiveAccount).ifBlank { "Games" }
+            ShellScreen.REPERTOIRES -> "Repertoires"
+            ShellScreen.PROFILE -> "Account / PC"
+            else -> "InstinctaZero"
         }
-        addView(TextView(this@MainActivity).apply {
-            text = when (navigation.screen) {
-                ShellScreen.PROFILE -> "Account / PC"
-                ShellScreen.GAMES -> privacy.account(archiveAccount).ifBlank { "Games" }
-                ShellScreen.REPERTOIRES -> "Repertoires"
-                else -> "InstinctaZero"
+        return ui.header(title, home, navigate = {
+            when {
+                home -> { navigation.openDrawer(); renderNativeScreen() }
+                navigation.screen == ShellScreen.REPERTOIRES &&
+                    (repertoireLibrary.editing || repertoireLibrary.backupsOpen) -> handleShellBack()
+                else -> showHomeScreen()
             }
-            setTextColor(Color.WHITE)
-            textSize = 18f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER_VERTICAL
-        }, LinearLayout.LayoutParams(0, 56.dp, 1f))
-        if (navigation.screen == ShellScreen.GAMES) {
-            addView(ImageView(this@MainActivity).apply {
-                setImageResource(com.instinctazero.android.R.drawable.instinctazero_logo)
-                scaleType = ImageView.ScaleType.CENTER_INSIDE
-                contentDescription = "Open analysis board"
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { showAnalysisScreen() }
-            }, LinearLayout.LayoutParams(42.dp, 42.dp))
+        }, gamesBoard = if (navigation.screen == ShellScreen.GAMES) ::showAnalysisScreen else null)
+    }
+
+    private fun openGames() {
+        if (nativeBridge.isPaired()) showGamesScreen() else showProfileScreen()
+    }
+
+    private var homeBoard: GameThumbnailView? = null
+    private fun updateHomePosition() {
+        val board = homeBoard ?: return
+        if (!webPageLoaded || navigation.screen != ShellScreen.HOME) return
+        webView.evaluateJavascript("window.InstinctaZero?.resumePosition?.()") { raw ->
+            if (isDestroyed || homeBoard !== board || navigation.screen != ShellScreen.HOME) return@evaluateJavascript
+            val position = runCatching { JSONObject(raw) }.getOrNull() ?: return@evaluateJavascript
+            board.setPosition(position.optString("fen"), position.optString("orientation"))
+            board.visibility = View.VISIBLE
         }
-    }.also { it.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 56.dp) }
+    }
 
     private fun homeContent(): View {
-        val paired = nativeBridge.isPaired()
-        val menu = WorkspaceMenu(this)
-        return menu.home(paired,connectionSummary(),::showAnalysisScreen,
-            { if(paired)showGamesScreen() else showProfileScreen() },::showRepertoireLibrary,{showRepertoires()},::showProfileScreen,::showBoardEditor,privacyControl())
+        val preview = GameThumbnailView(this, "", "white").apply { visibility = View.INVISIBLE }
+        homeBoard = preview
+        updateHomePosition()
+        return ui.home(nativeBridge.isPaired(), connectionSummary(), ::showAnalysisScreen,
+            ::openGames, ::showRepertoireLibrary, { showRepertoires() }, ::showProfileScreen,
+            ::showBoardEditor, privacyControl(), preview)
+    }
+
+    private fun drawerOverlay() = FrameLayout(this).apply {
+        addView(View(this@MainActivity).apply {
+            setBackgroundColor(0x99000000.toInt())
+            setOnClickListener { navigation.closeDrawer(); renderNativeScreen() }
+        }, matchFrame())
+        val content = ui.column().apply {
+            setPadding(12.dp, 24.dp, 12.dp, 12.dp)
+            addView(ui.title("InstinctaZero", 19f).apply { setPadding(14.dp, 8.dp, 0, 20.dp) })
+            addView(ui.group(ui.row("\uf015", "Home", action = ::showHomeScreen),
+                ui.row("\uf201", "Analysis board", action = ::showAnalysisScreen),
+                ui.row("\uf044", "Board editor", action = ::showBoardEditor),
+                ui.row("\uf009", "Games", action = ::openGames)))
+            addView(ui.group(ui.row("\uf02d", "Repertoire library", action = ::showRepertoireLibrary),
+                ui.row("\uf279", "Repertoire board") { showRepertoires() }))
+            addView(ui.group(ui.row("\uf108", "Account / PC", action = ::showProfileScreen)))
+            addView(privacyControl())
+        }
+        addView(ui.scroll(content).apply {
+            background = ui.round(SHELL_BACKGROUND, 22).apply {
+                val r = 22.dp.toFloat()
+                cornerRadii = floatArrayOf(0f,0f,r,r,r,r,0f,0f)
+            }
+            clipToOutline = true
+            translationX = -28.dp.toFloat()
+            animate().translationX(0f).setDuration(125).start()
+        }, FrameLayout.LayoutParams(292.dp, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START))
     }
 
     private fun gamesContent(): View {
@@ -613,7 +636,7 @@ class MainActivity : ComponentActivity() {
             addView(nativeText("Pair this phone with the InstinctaZero PC account first.", 15f, TEXT_MUTED).apply {
                 setPadding(0, 8.dp, 0, 18.dp)
             })
-            addView(actionButton("Open Account / PC") { showProfileScreen() })
+            addView(ui.button("Open Account / PC") { showProfileScreen() })
         }
 
         val page = LinearLayout(this).apply {
@@ -632,10 +655,9 @@ class MainActivity : ComponentActivity() {
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
             }, LinearLayout.LayoutParams(0, 46.dp, 1f))
-            addView(shellButton(if (archiveLoading) "…" else "↻", 22f).apply {
-                contentDescription = "Refresh completed games"
+            addView(ui.iconButton(if (archiveLoading) "\uf110" else "\uf021", "Refresh completed games", ::refreshArchive).apply {
                 isEnabled = !archiveLoading
-                setOnClickListener { refreshArchive() }
+                textSize = 17f
             }, LinearLayout.LayoutParams(48.dp, 46.dp))
         })
         archiveMessage?.let { message ->
@@ -643,7 +665,10 @@ class MainActivity : ComponentActivity() {
         }
 
         val list = ListView(this).apply {
-            divider = null
+            divider = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            dividerHeight = 5.dp
+            setPadding(6.dp, 0, 6.dp, 8.dp)
+            clipToPadding = false
             isVerticalScrollBarEnabled = false
             cacheColorHint = Color.TRANSPARENT
             setBackgroundColor(SHELL_BACKGROUND)
@@ -694,7 +719,7 @@ class MainActivity : ComponentActivity() {
 
     private inner class GameRowView(context: Context) : LinearLayout(context) {
         private val thumbnail = GameThumbnailView(context, "", "white")
-        private val perfIcon = nativeText("", 24f, 0xffbdbdbd.toInt()).apply {
+        private val perfIcon = nativeText("", 21f, 0xffbdbdbd.toInt()).apply {
             typeface = iconTypeface
             gravity = Gravity.CENTER
         }
@@ -706,15 +731,17 @@ class MainActivity : ComponentActivity() {
         private val ratingsView = nativeText("", 11f, TEXT_MUTED).apply {
             gravity = Gravity.CENTER
         }
-        private val resultView = nativeText("", 10f, GAME_DRAW)
-        private val analysisView = nativeText("", 10f, 0xff8b8b8b.toInt())
+        private val resultView = nativeText("", 12f, GAME_DRAW).apply { maxLines = 2 }
+        private val analysisView = nativeText("", 12f, TEXT_MUTED).apply { maxLines = 2 }
 
         init {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(8.dp, 8.dp, 8.dp, 8.dp)
             minimumHeight = 136.dp
-            addView(thumbnail, LayoutParams(120.dp, 120.dp).apply { marginEnd = 10.dp })
+            thumbnail.background = ui.round(ui.surface, 6)
+            thumbnail.clipToOutline = true
+            addView(thumbnail, LayoutParams(116.dp, 116.dp).apply { marginEnd = 10.dp })
             addView(LinearLayout(context).apply {
                 orientation = VERTICAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -754,10 +781,10 @@ class MainActivity : ComponentActivity() {
             val result = gameResultPresentation(game, white, black)
             resultView.text = result.text
             resultView.setTextColor(result.color)
-            analysisView.text = if (game.optBoolean("analyzable")) "▥  Computer analysis available"
-                else "⚠  ${privacy.message(game.optString("analysis_block_reason").ifBlank { "Analysis unavailable" },"Analysis unavailable for this game") }"
-            analysisView.setTextColor(if (game.optBoolean("analyzable")) 0xff858585.toInt() else 0xff9a6a64.toInt())
-            setBackgroundColor(if (position % 2 == 0) 0xff292824.toInt() else 0xff302f2a.toInt())
+            analysisView.visibility = if (game.optBoolean("analyzable")) View.GONE else View.VISIBLE
+            analysisView.text = privacy.message(game.optString("analysis_block_reason").ifBlank { "Analysis unavailable" },
+                "Analysis unavailable for this game")
+            background = ui.feedback(if (position % 2 == 0) 0xff34332f.toInt() else 0xff31312f.toInt(), 14)
             isClickable = game.optBoolean("analyzable")
             isFocusable = isClickable
             alpha = if (isClickable) 1f else .68f
@@ -847,233 +874,146 @@ class MainActivity : ComponentActivity() {
 
     private fun profileContent(): View {
         val state = JSONObject(nativeBridge.getConnectionState())
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(10.dp, 4.dp, 10.dp, 2.dp)
-            if (navigation.keypadOpen && !state.optBoolean("paired")) addView(pairingKeypad())
-            else {
-                addView(privacyControl())
-                addView(TextView(this@MainActivity).apply {
-                    text = if (state.optBoolean("paired")) "Analysis PC connected" else "Connect your analysis PC"
-                    setTextColor(Color.WHITE)
-                    textSize = 23f
-                    typeface = Typeface.DEFAULT_BOLD
+        val paired = state.optBoolean("paired")
+        if (!paired && navigation.keypadOpen) return pairingKeypad()
+        return ui.scroll(ui.column().apply {
+            setPadding(16.dp, 8.dp, 16.dp, 16.dp)
+            addView(privacyControl())
+            connectionMessage?.let {
+                addView(ui.text(privacy.message(it, "Check the PC connection and try again."), 14f).apply {
+                    setTextColor(ERROR_TEXT)
+                    setPadding(4.dp, 6.dp, 4.dp, 8.dp)
                 })
-                addView(TextView(this@MainActivity).apply {
-                    text = connectionMessage?.let { privacy.message(it,"Account connection could not be updated. Refresh or check the PC.") } ?: if (state.optBoolean("paired"))
-                        listOf(
-                            archiveAccount.ifBlank { state.optString("accountUsername") }.takeIf(String::isNotBlank)
-                                ?.let { "Lichess account: ${privacy.account(it)}" },
-                            if(privacy.enabled)"Paired analysis PC" else state.optString("deviceName").ifBlank { "InstinctaZero Android" },
-                            "Leela: ${nativeBridge.engineBackendLabel()}",
-                        ).filterNotNull().joinToString("\n")
-                    else "Generate a pairing code on the InstinctaZero PC already signed into your Lichess account."
-                    setTextColor(if (connectionMessage == null) TEXT_MUTED else ERROR_TEXT)
-                    textSize = 15f
-                    setPadding(0, 8.dp, 0, 14.dp)
+            }
+            if (!paired) {
+                addView(ui.section("Connect your analysis PC"))
+                addView(ui.text("Generate a pairing code on the PC signed in to your Lichess account.", 14f, true)
+                    .apply { setPadding(6.dp, 0, 6.dp, 16.dp) })
+                addView(ui.row("\uf108", "Connect PC") {
+                    connectionMessage = null
+                    navigation.openKeypad()
+                    renderNativeScreen()
                 })
-                if (state.optBoolean("paired")) {
-                    bookLoginResult?.let { addView(nativeText(it.label,13f,if(it==BookLogin.READY)TEXT_MUTED else ERROR_TEXT).apply { isSingleLine=false;maxLines=3 }) }
-                    val connected=nativeBridge.phoneConnected()
-                    addView(actionButton(if(connected)"Disconnect direct opening book" else if(privacy.enabled)"Connect book · opens real Lichess account" else "Connect opening book directly to Lichess") {
-                        bookLoginResult=null
-                        if(connected){nativeBridge.forgetLichess();renderNativeScreen()}
-                        else runCatching { openBookBrowser(nativeBridge.lichessSignIn()) }.onFailure {
-                            connectionMessage="Select an account and open a browser to connect the book.";renderNativeScreen()
-                        }
-                    })
-                    addView(nativeText("Lichess account", 13f, TEXT_MUTED, true).apply {
-                        setPadding(2.dp, 0, 0, 5.dp)
-                    })
-                    val accounts = state.optJSONArray("availableAccounts") ?: JSONArray()
-                    for (index in 0 until accounts.length()) {
-                        val account = accounts.optJSONObject(index) ?: continue
-                        val username = account.optString("username")
-                        if (username.isBlank()) continue
-                        val selected = username.equals(state.optString("accountUsername"), ignoreCase = true)
-                        val label=if(privacy.enabled)"Account ${index+1}" else username
-                        addView(actionButton(if (selected) "✓  $label" else label) {
-                            if (selected) return@actionButton
-                            connectionMessage = "Switching to $username…"
-                            renderNativeScreen()
-                            if (nativeBridge.selectAccount(username) == null) {
-                                connectionMessage = "That account is no longer available on the PC."
-                                renderNativeScreen()
-                            }
-                        }.apply { isEnabled = !selected }, LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            42.dp,
-                        ).apply { bottomMargin = 5.dp })
-                    }
-                    addView(nativeText(
-                        "To add another account, sign into InstinctaZero on the PC in another browser profile, then refresh this list.",
-                        12f,
-                        TEXT_MUTED,
-                    ).apply {
-                        maxLines = 3
-                        ellipsize = null
-                        setPadding(2.dp, 4.dp, 2.dp, 8.dp)
-                    })
-                    addView(LinearLayout(this@MainActivity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        addView(actionButton("Refresh accounts") {
-                            connectionMessage = "Refreshing accounts…"
-                            renderNativeScreen()
-                            nativeBridge.refreshSession()
-                        }, LinearLayout.LayoutParams(0, 42.dp, 1f).apply { marginEnd = 5.dp })
-                        addView(actionButton("Disconnect PC") {
-                            connectionMessage = null
-                            nativeBridge.disconnectLocalFirst()
-                        }, LinearLayout.LayoutParams(0, 42.dp, 1f))
-                    })
-                } else {
-                    addView(actionButton("Connect PC") {
-                        connectionMessage = null
-                        navigation.openKeypad()
+                return@apply
+            }
+
+            addView(ui.section("Analysis PC connected"))
+            addView(ui.text(connectionSummary() + "  ·  Leela " + nativeBridge.engineBackendLabel(), 14f, true)
+                .apply { setPadding(6.dp, 0, 6.dp, 12.dp) })
+            bookLoginResult?.let { result ->
+                addView(ui.text(result.label, 14f, true).apply { setPadding(6.dp, 0, 6.dp, 8.dp) })
+            }
+            val connected = nativeBridge.phoneConnected()
+            addView(ui.row(if (connected) "\uf127" else "\uf0c1",
+                if (connected) "Disconnect direct opening book" else "Connect opening book",
+                if (!connected && privacy.enabled) "Opens your real Lichess account" else null) {
+                bookLoginResult = null
+                if (connected) {
+                    nativeBridge.forgetLichess()
+                    renderNativeScreen()
+                } else runCatching { openBookBrowser(nativeBridge.lichessSignIn()) }.onFailure {
+                    connectionMessage = "Select an account and open a browser to connect the book."
+                    renderNativeScreen()
+                }
+            })
+            addView(ui.section("Lichess account"))
+            val accounts = state.optJSONArray("availableAccounts") ?: JSONArray()
+            val choices = mutableListOf<View>()
+            for (index in 0 until accounts.length()) {
+                val username = accounts.optJSONObject(index)?.optString("username").orEmpty()
+                if (username.isBlank()) continue
+                val selected = username.equals(state.optString("accountUsername"), ignoreCase = true)
+                val label = if (privacy.enabled) "Account " + (index + 1) else username
+                choices += ui.button(label, selected) {
+                    if (selected) return@button
+                    connectionMessage = "Switching to $username…"
+                    renderNativeScreen()
+                    if (nativeBridge.selectAccount(username) == null) {
+                        connectionMessage = "That account is no longer available on the PC."
                         renderNativeScreen()
-                    })
+                    }
+                }.apply {
+                    text = if (selected) "✓  $label" else label
+                    minimumHeight = 48.dp
+                    isSelected = selected
+                    isEnabled = !selected
                 }
             }
-        }.let { if(navigation.keypadOpen)it else android.widget.ScrollView(this).apply { isFillViewport=true;addView(it) } }
+            if (choices.isNotEmpty()) addView(ui.group(*choices.toTypedArray()))
+            else addView(ui.text(privacy.account(state.optString("accountUsername"))))
+            addView(ui.text("To add an account, sign in on the PC in another browser profile, then refresh.", 13f, true)
+                .apply { setPadding(6.dp, 0, 6.dp, 14.dp) })
+            addView(ui.strip().apply {
+                addView(ui.button("Refresh accounts") {
+                    connectionMessage = "Refreshing accounts…"
+                    renderNativeScreen()
+                    nativeBridge.refreshSession()
+                }, LinearLayout.LayoutParams(0, 52.dp, 1f).apply { marginEnd = 8.dp })
+                addView(ui.button("Disconnect PC") {
+                    connectionMessage = null
+                    nativeBridge.disconnectLocalFirst()
+                }, LinearLayout.LayoutParams(0, 52.dp, 1f))
+            })
+        })
     }
 
-    private fun pairingKeypad(): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        addView(TextView(this@MainActivity).apply {
-            text = "Connect analysis PC"
-            setTextColor(Color.WHITE)
-            textSize = 21f
-            typeface = Typeface.DEFAULT_BOLD
-        })
-        addView(TextView(this@MainActivity).apply {
-            text = connectionMessage?.let { privacy.message(it,"Pairing could not be completed. Check the code and PC connection.") } ?: "Enter the 8-character code"
-            setTextColor(if (connectionMessage == null || pairingCode.busy) TEXT_MUTED else ERROR_TEXT)
-            textSize = 14f
-            setPadding(0, 4.dp, 0, 10.dp)
-        })
-        val slots = LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-        repeat(PairingCodeBuffer.REQUIRED_LENGTH) { index ->
-            slots.addView(TextView(this@MainActivity).apply {
-                text = pairingCode.value.getOrNull(index)?.toString() ?: "·"
-                gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
-                textSize = 20f
+    private fun pairingKeypad(): View {
+        val slots = List(PairingCodeBuffer.REQUIRED_LENGTH) {
+            ui.title("", 20f).apply {
                 typeface = Typeface.MONOSPACE
-                background = roundedBackground(0xff303030.toInt(), 1, 0xff666666.toInt(), 3)
-            }, LinearLayout.LayoutParams(0, 42.dp, 1f).apply { setMargins(2.dp, 0, 2.dp, 0) })
+                gravity = Gravity.CENTER
+            }
         }
-        addView(slots, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 42.dp).apply { bottomMargin = 10.dp })
-        PairingCodeBuffer.ALPHABET.chunked(ShellLayoutMetrics.KEYPAD_COLUMNS).forEach { rowCharacters ->
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                rowCharacters.forEach { character ->
-                    addView(shellButton(character.toString(), 16f).apply {
-                        backgroundTintList = ColorStateList.valueOf(0xff3d3d3d.toInt())
-                        isEnabled = !pairingCode.busy
-                        setOnClickListener { if (pairingCode.append(character)) renderNativeScreen() }
-                    }, LinearLayout.LayoutParams(0, 46.dp, 1f).apply { setMargins(1.dp, 1.dp, 1.dp, 1.dp) })
-                }
-                repeat(ShellLayoutMetrics.KEYPAD_COLUMNS - rowCharacters.length) {
-                    addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 46.dp, 1f).apply {
-                        setMargins(1.dp, 1.dp, 1.dp, 1.dp)
-                    })
-                }
-            })
+        val pair = ui.button(if (pairingCode.busy) "Pairing…" else "Pair", true) {
+            if (!pairingCode.beginPair()) return@button
+            connectionMessage = null
+            renderNativeScreen()
+            nativeBridge.pairFromNative(pairingCode.value, nativeDeviceName())
         }
-        addView(LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(actionButton("⌫") { if (pairingCode.erase()) renderNativeScreen() }.apply { isEnabled = !pairingCode.busy }, LinearLayout.LayoutParams(0, 46.dp, 1f).apply { marginEnd = 5.dp })
-            addView(actionButton("Clear") { if (pairingCode.clear()) renderNativeScreen() }.apply { isEnabled = !pairingCode.busy }, LinearLayout.LayoutParams(0, 46.dp, 1f).apply { marginEnd = 5.dp })
-            addView(actionButton("Pair") {
-                if (!pairingCode.beginPair()) return@actionButton
-                connectionMessage = "Pairing…"
-                renderNativeScreen()
-                nativeBridge.pairFromNative(pairingCode.value, nativeDeviceName())
-            }.apply { isEnabled = pairingCode.complete && !pairingCode.busy }, LinearLayout.LayoutParams(0, 46.dp, 1.35f))
-        }.also { it.setPadding(0, 8.dp, 0, 0) })
-    }
-
-    private fun drawerOverlay(): View = FrameLayout(this).apply {
-        addView(View(this@MainActivity).apply {
-            setBackgroundColor(0x99000000.toInt())
-            setOnClickListener { navigation.closeDrawer(); renderNativeScreen() }
-        }, matchFrame())
-        addView(LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(12.dp, 18.dp, 12.dp, 12.dp)
-            setBackgroundColor(0xff252525.toInt())
-            addView(TextView(this@MainActivity).apply {
-                text = "InstinctaZero"
-                setTextColor(Color.WHITE)
-                textSize = 20f
-                typeface = Typeface.DEFAULT_BOLD
-                setPadding(10.dp, 8.dp, 10.dp, 18.dp)
+        fun refresh() {
+            val value = pairingCode.value
+            slots.forEachIndexed { index, slot ->
+                slot.text = value.getOrNull(index)?.toString() ?: "·"
+                slot.background = ui.round(if (index == value.length) ui.highlight else ui.surface, 9)
+            }
+            pair.isEnabled = pairingCode.complete && !pairingCode.busy
+            pair.alpha = if (pair.isEnabled) 1f else .52f
+        }
+        refresh()
+        fun keySize() = LinearLayout.LayoutParams(0, 44.dp, 1f).apply { setMargins(2.dp, 2.dp, 2.dp, 2.dp) }
+        return ui.scroll(ui.column().apply {
+            setPadding(10.dp, 4.dp, 10.dp, 2.dp)
+            addView(ui.title("Connect analysis PC", 20f))
+            val message = connectionMessage?.let { privacy.message(it, "Check the code and PC connection.") }
+            addView(ui.text(message ?: "Enter the 8-character code", 14f, true).apply {
+                if (message != null && !pairingCode.busy) setTextColor(ERROR_TEXT)
+                setPadding(0, 4.dp, 0, 10.dp)
             })
-            val menu=WorkspaceMenu(this@MainActivity)
-            addView(menu.row("\uf015","Home") { showHomeScreen() })
-            addView(menu.row("\uf201","Analysis board") { showAnalysisScreen() })
-            addView(menu.row("\uf044","Board editor") { showBoardEditor() })
-            addView(menu.row("\uf009","Games") { if (nativeBridge.isPaired()) showGamesScreen() else showProfileScreen() })
-            addView(menu.row("\uf02d","Repertoire library") { showRepertoireLibrary() })
-            addView(menu.row("\uf279","Repertoire board") { showRepertoires() })
-            addView(menu.row("\uf108","Account / PC") { showProfileScreen() })
-            addView(privacyControl())
-        }.let { content -> android.widget.ScrollView(this@MainActivity).apply {
-            setBackgroundColor(0xff252525.toInt()); isFillViewport=true; addView(content)
-        } }, FrameLayout.LayoutParams(292.dp, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START))
-    }
-
-    private fun drawerButton(label: String, action: () -> Unit): View = shellButton(label, 16f).apply {
-        gravity = Gravity.START or Gravity.CENTER_VERTICAL
-        setPadding(14.dp, 0, 10.dp, 0)
-        setOnClickListener { action() }
-    }.also { it.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 50.dp) }
-
-    private fun shellCard(title: String, subtitle: String, action: () -> Unit): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        isClickable = true
-        isFocusable = true
-        setPadding(18.dp, 17.dp, 18.dp, 17.dp)
-        background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x33c4af75), roundedBackground(0xff33342f.toInt(), 1, 0xff505148.toInt(), 12), null)
-        addView(TextView(this@MainActivity).apply {
-            text = title
-            setTextColor(Color.WHITE)
-            textSize = 18f
-            typeface = Typeface.DEFAULT_BOLD
+            addView(ui.strip().apply {
+                slots.forEach { addView(it, keySize()) }
+                setPadding(0, 0, 0, 6.dp)
+            })
+            val cols = ShellLayoutMetrics.KEYPAD_COLUMNS
+            PairingCodeBuffer.ALPHABET.chunked(cols).forEach { chars ->
+                addView(ui.strip().apply {
+                    for (ch in chars) addView(ui.button(ch.toString()) {
+                        if (pairingCode.append(ch)) refresh()
+                    }.apply { isEnabled = !pairingCode.busy }, keySize())
+                    repeat(cols - chars.length) { addView(View(this@MainActivity), keySize()) }
+                })
+            }
+            addView(ui.strip().apply {
+                setPadding(0, 6.dp, 0, 0)
+                addView(ui.button("⌫") { if (pairingCode.erase()) refresh() }.apply {
+                    contentDescription = "Erase character"
+                    isEnabled = !pairingCode.busy
+                }, keySize())
+                addView(ui.button("Clear") { if (pairingCode.clear()) refresh() }.apply {
+                    isEnabled = !pairingCode.busy
+                }, keySize())
+                addView(pair, keySize().apply { weight = 1.35f })
+            })
         })
-        addView(TextView(this@MainActivity).apply {
-            text = subtitle
-            setTextColor(TEXT_MUTED)
-            textSize = 14f
-            setPadding(0, 4.dp, 0, 0)
-        })
-        setOnClickListener { action() }
-    }.also { it.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) }
-
-    private fun actionButton(label: String, action: () -> Unit): Button = shellButton(label, 15f).apply {
-        backgroundTintList = null
-        background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x33ffffff), roundedBackground(0xff4a473a.toInt(), 1, 0xff71674e.toInt(), 10), null)
-        setOnClickListener { action() }
-    }
-
-    private fun shellButton(label: String, size: Float): Button = Button(this).apply {
-        text = label
-        textSize = size
-        isAllCaps = false
-        setTextColor(Color.WHITE)
-        minWidth = 0
-        minHeight = 0
-        setPadding(8.dp, 0, 8.dp, 0)
-        backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
-    }
-
-    private fun roundedBackground(fill: Int, strokeWidth: Int, stroke: Int, radius: Int) = GradientDrawable().apply {
-        setColor(fill)
-        setStroke(strokeWidth.dp, stroke)
-        cornerRadius = radius.dp.toFloat()
     }
 
     private fun connectionSummary(): String = JSONObject(nativeBridge.getConnectionState()).let { state ->
@@ -1086,7 +1026,7 @@ class MainActivity : ComponentActivity() {
         privacy.remember(state.optString("accountUsername"),archiveAccount,
             *(0 until accounts.length()).map { accounts.optJSONObject(it)?.optString("username").orEmpty() }.toTypedArray())
     }
-    private fun privacyControl() = PrivacyModeView.build(this,privacy) { enabled ->
+    private fun privacyControl() = PrivacyModeView.build(this,privacy, navigation.screen == ShellScreen.PROFILE) { enabled ->
         // Keep the warm WebView covered until its presentation policy has updated.
         privacyRefreshPending=true;webView.visibility=View.INVISIBLE
         if(!privacy.setEnabled(enabled))connectionMessage="Privacy setting could not be saved."
@@ -1132,6 +1072,7 @@ class MainActivity : ComponentActivity() {
         override fun onPageFinished(view: WebView, url: String) {
             if (AnalysisWebPolicy.isAllowedMainFrameUrl(url)) {
                 webPageLoaded = true
+                updateHomePosition()
                 renderedPrivacy = ""
                 refreshPrivacyDisplay()
                 setAnalysisActive(navigation.screen == ShellScreen.ANALYSIS && pendingArchivedGame == null && !pendingBoardEditor)
@@ -1153,11 +1094,10 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private val SHELL_BACKGROUND = 0xff2b2b2b.toInt()
-        private val HEADER_BACKGROUND = 0xff222222.toInt()
         private val TEXT_MUTED = 0xffaaaaaa.toInt()
         private val ERROR_TEXT = 0xffff9e80.toInt()
-        private val GAME_WIN = 0xff7fa650.toInt()
-        private val GAME_LOSS = 0xffb85c54.toInt()
+        private val GAME_WIN = 0xffa4c880.toInt()
+        private val GAME_LOSS = 0xffed9188.toInt()
         private val GAME_DRAW = 0xffa5a5a5.toInt()
     }
 }
@@ -1296,6 +1236,10 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
             if(state.optBoolean("restored"))emit("onNativeRepertoireRestored","restore","{}")
         } }
     private val archivedGameRequest = java.util.concurrent.atomic.AtomicReference<PendingCall?>()
+
+    @JavascriptInterface fun variationMenu(serial: Int, san: String, canPromote: Boolean) {
+        activity.runOnUiThread { activity.showVariationMenu(serial, san, canPromote) }
+    }
 
     @JavascriptInterface fun getRepertoireSettings(): String = repertoireStore.settings()
     @JavascriptInterface fun saveRepertoireSettings(raw: String) { runCatching { repertoireStore.saveSettings(raw);repertoireBackups.edited() } }
