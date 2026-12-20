@@ -82,6 +82,35 @@ internal class RepertoireIndexedBook(private val db:SQLiteDatabase,private val r
         if(listed.any { it.active && !deleted(it) })return true
         return reentries(fen,listed).any { it.active && !deleted(it) }
     }
+    // An inactive course tail is not a verdict on each move in it. A warning
+    // needs both a playable sibling and evidence about this specific move.
+    private val negative=Regex("""\b[246]\b""")
+    private val hasGlyphs by lazy { "nags" in RepertoirePositionBook.readColumns(db,cancellation) }
+    private val warnings=mutableMapOf<Pair<String,String>,Boolean>()
+    fun badChoice(before:String,uci:String):Boolean {
+        readEdges(listOf(before))
+        val choices=recorded.getValue(before)
+        if(choices.size<2)return false
+        val edge=choices.firstOrNull { it.uci==uci } ?: return false
+        return warnings.getOrPut(before to uci) {
+            if(choices.none { it.active && it.uci!=uci && !deleted(it) })return@getOrPut false
+            val label=adjustments(before)[uci]?.kind
+            if(label=="information" || label=="refutation")return@getOrPut true
+            if(label=="main" || label=="alternative" || label=="analysis" || deleted(edge))return@getOrPut false
+            if(edge.kind=="refutation")return@getOrPut true
+            if(edge.active && !edge.optional || !hasGlyphs)return@getOrPut false
+            db.rawQuery("""SELECT n.nags FROM uz_occurrences o LEFT JOIN nodes n ON o.origin=0 AND o.ordinal=n.id
+                WHERE o.rep=? AND o.before_fen=? AND o.uci=? AND o.allowed=1 AND o.active=?""",
+                arrayOf(rep,before,uci,if(edge.active)"1" else "0"),cancellation).use { rows ->
+                var found=false
+                while(rows.moveToNext()){
+                    if(!negative.containsMatchIn(rows.getString(0).orEmpty()))return@use false
+                    found=true
+                }
+                found
+            }
+        }
+    }
     fun recommendation(edge:Edge,side:String):String {
         if(!edge.active || deleted(edge))return "informational"
         if(edge.before.split(' ')[1] != if(side=="white")"w" else "b")return "reply"
@@ -197,6 +226,7 @@ internal class RepertoireIndexedBook(private val db:SQLiteDatabase,private val r
         return JSONObject().put("uci",edge.uci).put("san",edge.san).put("fen",edge.fen).put("theory",edge.active)
             .put("transposition",route=="transposition" || route=="info-transposition")
             .put("arrival",route)
+            .put("badChoice",own && badChoice(edge.before,edge.uci))
             .put("personalLabel",adjustments(edge.before)[edge.uci]?.kind ?: "")
             .put("recommendation",recommendation(edge,side)).put("deleted",deleted(edge)).put("alternative",edge.optional).put("own",own)
             .put("kind",if(edge.active && edge.optional && own)"alternative" else edge.kind).put("reason",edge.reason).put("edited",edge.edited).put("deviation",0)

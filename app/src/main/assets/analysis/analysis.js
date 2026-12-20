@@ -108,7 +108,7 @@
   function stopEngineTransport() { if(engine.watchdog)clearTimeout(engine.watchdog);engine.watchdog=null;if(engine.timer)clearTimeout(engine.timer);engine.timer=null;if(engine.requestId && native())native().cancelAnalysis(engine.requestId);engine.requestId=null; }
   function resetTransport() { stopFishPosition(); if (!analysisActive || document.hidden || gameLoading || editingPosition()) localFish.close(); stopEngineTransport(); cancelBookRequest(); if (engine.renderFrame != null) cancelAnimationFrame(engine.renderFrame); engine.renderFrame = null; engine.arrowsPending = false; }
   function clearEngine(nextStatus) { if(engine.watchdog)clearTimeout(engine.watchdog);engine.watchdog=null; if (engine.timer) clearTimeout(engine.timer); engine.timer = null; if (engine.requestId && native()) native().cancelAnalysis(engine.requestId); engine.requestId = null; engine.status = nextStatus || 'idle'; engine.lastGood = null; engine.lines = []; engine.stats = null; engine.progress = null; engine.error = ''; renderArrows([]); }
-  function commitMove(from, to, promotion, keepClickChoice = false) { if (loadFailed || gameLoading || editingPosition()) return;
+  function commitMove(from, to, promotion, keepClickChoice = false) { if(trainingOrigin && practice.locked){sync(null);return;} if (loadFailed || gameLoading || editingPosition()) return;
     if(!keepClickChoice)clearClickChoice();
     const number = chess.moveNumber(), mover = chess.turn(), uci = from + to + (promotion || '');
     const projected = projectAnalysisToChild(engine.stats, uci, settings.nodes); let move;
@@ -1386,6 +1386,7 @@
   repertoirePanel = window.createRepertoirePanel ? window.createRepertoirePanel({
     isActive:() => analysisActive && !gameLoading && !editingPosition(),
     trainingIds:()=>trainingOrigin?practice.ids:null,
+    trainingChanged:()=>{if(trainingOrigin)practice.changed();},
     key:() => studyContext.gameId || studyContext.course?.rep || (studyContext.repertoireId && 'board:'+studyContext.repertoireId),
     course:()=>{const id=studyContext.course?.rep || studyContext.repertoireId;return id?[id]:null;},
     status:heading,
@@ -1458,17 +1459,36 @@
   practice=window.createOpeningTrainer({
     safe,request:repertoirePanel.request,archived:repertoirePanel.archived,
     privateText:privacy.text,play:playUci,current:()=>cursor,tab:()=>tab,
-    snapshot,atStart:()=>cursor===root && root.fen===START_FEN,fen:()=>repertoireContext().fen,
-    stats:()=>setTab('progress'),panel,showStats:()=>tab==='progress' && !panelView,arrows:()=>renderArrows(engine.lines),refresh:()=>{if(tab==='repertoire')repertoirePanel.refresh();},resume:resumeTraining,
+    atStart:()=>cursor===root && root.fen===START_FEN,fen:()=>repertoireContext().fen,
+    stats:()=>setTab('progress'),panel,showStats:()=>tab==='progress' && !panelView,arrows:()=>renderArrows(engine.lines),refresh:()=>{if(tab==='repertoire')repertoirePanel.refresh();},
     caption(text){
       if(tab!=='engine'){sfScore.hidden=true;title.hidden=false;title.textContent=text;}
     },
-    position(card){
+    position(card,instant=false){
       const black=card.fen.split(' ')[1]==='b';
       let tree;
       try{tree=positionTree(card.root,card.moves,black);}catch(_){}
       if(!tree || tree.fen.split(' ').slice(0,4).join(' ')!==card.fen)tree=positionTree(card.fen,[],black);
-      resumeTraining(tree);return cursor;
+      const prior=history();
+      let common=0;
+      if(root.fen.split(' ').slice(0,4).join(' ')===card.root)
+        while(common<prior.length && prior[common]===card.moves[common])common++;
+      // Resume at the shared prefix. Build the route only once, then step
+      // through it without issuing analyses or saving intermediate positions.
+      const steps=[];
+      if(!instant && !window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+        for(let i=card.moves.length-1;i>=common && tree.cursor.parent;i--){
+          steps.unshift({node:tree.cursor,delay:card.pace[i]});
+          tree.cursor=tree.cursor.parent;
+        }
+        tree.fen=tree.cursor.fen;
+      }
+      resumeTraining(tree);return steps;
+    },
+    follow(node){
+      cursor=node;chess.load(node.fen);
+      sync([node.move.from,node.move.to]);navigationControls();
+      if(tab!=='progress')renderActivePanel();
     },
     returnTo(node){
       if(nodeIndex.get(node.id)!==node)return false;

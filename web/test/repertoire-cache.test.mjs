@@ -44,7 +44,7 @@ test('first-stage markers are immediate, position-shared and stale-safe while de
 test('an explicit continuation of a course example is not an inferred re-entry',()=>{
   const h=harness();
   h.reply(h.last,{results:[result({theory:false,moves:[
-    move('a1a2',{arrival:'theory',own:true}),move('a1a3',{theory:false,own:true,kind:'analysis'}),
+    move('a1a2',{arrival:'theory',own:true}),move('a1a3',{theory:false,own:true,kind:'analysis',badChoice:true}),
     move('a1a4',{arrival:'transposition',transposition:true,own:true})]})]});
   assert.equal((h.panel.html().match(/aria-label="Transposition"/g)||[]).length,1);
   assert.match(h.panel.html(),/Informational/);

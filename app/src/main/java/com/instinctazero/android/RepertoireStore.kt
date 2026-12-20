@@ -330,7 +330,7 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
                 val result=markerCache.get(rep,key) ?: run {
                     val book=positionBook(database(),rep,cancellation)
                     val value=book.marker(fen).put("id",rep)
-                    if(before.isNotEmpty())value.put("arrival",book.arrival(before,move,fen)).put("from_theory",book.active(before))
+                    if(before.isNotEmpty())value.put("badChoice",book.badChoice(before,move)).put("arrival",book.arrival(before,move,fen)).put("from_theory",book.active(before))
                     markerCache.put(rep,key,value)
                     value
                 }
@@ -372,7 +372,7 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
                 if(request.optBoolean("edgeHints")){
                     if(history.size>=2){
                         val before=history[history.lastIndex-1]
-                        current.put("arrival",book.arrival(before,moves.last(),fen)).put("from_theory",book.active(before))
+                        current.put("badChoice",book.badChoice(before,moves.last())).put("arrival",book.arrival(before,moves.last(),fen)).put("from_theory",book.active(before))
                     }
                 }else for(field in listOf("moves","deleted_moves")){
                     val rows=current.getJSONArray(field)

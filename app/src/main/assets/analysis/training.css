@@ -1,46 +1,57 @@
-#training:not([hidden]){position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;background:#292928;color:#f1eee8;font:15px Noto,sans-serif}
+#training:not([hidden]){position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;background:#1c292b;color:#f1eee8;font:15px Noto,sans-serif}
 #training button,.practice-tools button{border:0;background:transparent;color:inherit;font:inherit;min-height:44px;padding:0 12px}
 #training header,.training-books button{display:flex;align-items:center}
-#training header{height:56px;flex:none;background:#222}
+#training header{height:56px;flex:none;background:#172225}
 #training header strong,.training-books span{flex:1}
 #training header strong{font-size:18px}
 #training header button{width:48px;font-size:18px}
 #training header button:first-child{font-size:33px;line-height:1}
 .training-scroll{flex:1;overflow:auto;min-height:0;padding:5px 15px 20px}
-#training header button:last-child{width:auto;color:#dfc58b;font-size:14px}
-#training .save-group{color:#e0c58b;font-size:14px}
-.training-books,.training-options{border-radius:16px;background:#353533;overflow:hidden}
-.training-books button,#training .touch-switch{width:100%;text-align:left;gap:12px;min-height:48px}
-.training-books button+button,#training .training-options button+button{border-top:1px solid #444442}
-.training-books b{border-radius:7px;width:21px;height:21px;text-align:center;line-height:21px;background:#292928}
-.training-books [aria-checked=true] b{color:#262521;background:#dfc58b}
+#training header button:last-child{width:auto;color:#9bdbca;font-size:14px}
+#training .save-group{color:#9bdbca;font-size:14px}
+.training-books{border-radius:16px;background:#263639;overflow:hidden}
+.training-books button{width:100%;text-align:left;gap:12px;min-height:48px}
+.training-books button+button{border-top:1px solid #444442}
+.training-books b{border-radius:7px;width:21px;height:21px;text-align:center;line-height:21px;background:#1c292b}
+.training-books [aria-checked=true] b{color:#262521;background:#9bdbca}
 .training-books i{width:15px;height:15px;border-radius:50%;background:#ebe7de;box-shadow:0 0 0 1px #999}
 .training-books i.black{background:#151515}
-.training-options{margin-top:12px}
-#training .touch-switch{display:flex;border-radius:0}
 .train-groups{display:flex;gap:6px;overflow:auto;margin-bottom:8px}
-#training .train-groups button{background:#373736;border-radius:12px;max-width:85%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:none;font-size:13px}
-#training .train-groups [aria-pressed=true]{color:#e3c88a;background:#474338}
-#training footer{background:#222;padding:11px 15px 14px}
+#training .train-groups button{background:#384b4e;border-radius:12px;max-width:85%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:none;font-size:13px}
+#training .train-groups [aria-pressed=true]{color:#9bdbca;background:#345751}
+#training footer{background:#172225;padding:11px 15px 14px}
 #training footer p{margin:0 0 10px;color:#c0bfba;font-size:13px}
-#training footer button,.practice-tools button{border:0;background:#454442;border-radius:13px;font:15px Noto;min-height:42px}
-#training footer button,.practice-tools button:last-child{background:#dfc58b;color:#242321}
+#training footer button,.practice-tools button{border:0;background:#384b4e;border-radius:13px;font:15px Noto;min-height:42px}
+#training footer button,.practice-tools button:last-child{background:#9bdbca;color:#242321}
 #training footer button{width:100%}
 #training button:disabled,.practice-tools button:disabled{opacity:.45}
-#training button:active,.practice-tools button:active{background:#534d3f;color:white}
+#training button:active,.practice-tools button:active{background:#345751;color:white}
 .practice-name,.practice-tools,
 #app.practising [data-study-title],#app.practising #chapter-nav,
 .practising [data-tab=info],.practising [data-action=menu],.practising .rep-adjust{display:none}
 .practising .game-title{flex:1}
 .practising .practice-name{display:flex;align-items:center;gap:10px;max-width:100%;height:46px;color:#eee;background:transparent;font:16px Noto;border:none;padding:0 10px 0 0}
 .practice-name span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.practice-name .fa{color:#d7bf8e}
-.practising .practice-tools{display:flex;flex:none;align-items:center;padding:6px 10px 8px;gap:8px;color:#eee;background:#363636}
+.practice-name .fa{color:#9bdbca}
+.practising .practice-tools{display:flex;flex:none;align-items:center;padding:6px 10px 8px;gap:8px;color:#eee;background:#263639}
 .practice-tools>span{font-size:14px;min-width:0;flex:1;padding-left:4px;line-height:1.3}
 .practice-tools button{flex:auto}
 .practice-tools>span~button{flex:none;padding:0 13px;font-size:14px}
 .practice-tools>span+button:last-child{min-width:35%}
 .practising .actions button{width:20%}
+#app.practising .cg-board{background:#dce7dc conic-gradient(#709696 25%,#dce7dc 0 50%,#709696 0 75%,#dce7dc 0) 0 0/25% 25%}
+.practising .cg-board square.last-move{background:rgba(251,218,101,.48)}
+.practising .orientation-white :is(li-coords.files li-coord:nth-child(odd),li-coords.ranks li-coord:nth-child(even)),
+.practising .orientation-black :is(li-coords.files li-coord:nth-child(even),li-coords.ranks li-coord:nth-child(odd)){color:#eef8ec}
+.practising .orientation-white :is(li-coords.files li-coord:nth-child(even),li-coords.ranks li-coord:nth-child(odd)),
+.practising .orientation-black :is(li-coords.files li-coord:nth-child(odd),li-coords.ranks li-coord:nth-child(even)){color:#416461}
+.practising .tabs button[data-tab].selected{color:#a7dfd1}
+#app.practising :is(.top,.actions,.tabs,.tab-title,.tabs button){background:#172225}
+#app.practising .tabs button.selected{border-bottom-color:#9bdbca}
+#app.practising :is(.analysis,#panel){background:#263639}
+.practising .rep-lines [data-rep-train]{width:100%;font-size:14px;min-height:44px;background:#34494b}
+.practising .rep-lines [data-rep-train].on i{background:#529a89}
+.training-playing :is(.board-wrap,.actions,.tabs,.analysis){pointer-events:none}
 .practising .tabs button[data-tab]{flex-basis:34px}
 .practising .tabs .tab-title{padding-left:9px;font-size:13px}
 .practising .rep-move [data-rep-play]{flex:1}
@@ -58,18 +69,18 @@
 .progress-stats .known{color:#abd2ab;fill:#94bd96}
 .progress-stats .learning{color:#e6cc94;fill:#d7b975}
 .progress-grid .due{border-left:1px solid #525250}
-.practice-mode{flex:none;min-width:42%;border-radius:11px;padding:3px;background:#282827}
+.practice-mode{flex:none;min-width:42%;border-radius:11px;padding:3px;background:#1c292b}
 .practice-mode button{flex:auto;background:none;color:#b8b8b6;border:0;border-radius:9px;min-height:36px;font:14px Noto}
-.practice-mode [aria-pressed=true]{color:#eee;background:#494947}
-.training-dashboard p{margin:9px 0 0;text-align:center;font-size:13px;color:#dfc58b}
+.practice-mode [aria-pressed=true]{color:#eee;background:#384b4e}
+.training-dashboard p{margin:9px 0 0;text-align:center;font-size:13px;color:#9bdbca}
 .practice-tools [data-train=stop]{flex:none;min-width:42px;padding:0;color:#ddd}
 .practice-tools>span~button{padding:0 10px}
 .practice-tools>span+button:last-child{min-width:30%}
-#training .initialize{display:block;margin:12px 15px 16px;border-radius:12px;background:#41413e;color:#edd09d}
-.seed-confirm{margin:auto 18px;padding:20px;border-radius:18px;background:#373735;font:15px/1.5 Noto}
+#training .initialize{display:block;margin:12px 15px 16px;border-radius:12px;background:#384b4e;color:#9bdbca}
+.seed-confirm{margin:auto 18px;padding:20px;border-radius:18px;background:#384b4e;font:15px/1.5 Noto}
 .seed-confirm strong{font-size:18px}
 .seed-confirm button{float:right}
-#training .seed-confirm [data-train=confirm]{background:#dfc58b;color:#242321;border-radius:12px}
+#training .seed-confirm [data-train=confirm]{background:#9bdbca;color:#242321;border-radius:12px}
 @media(max-height:680px){
   .training-dashboard{padding:3px 12px}
   .progress-stats header b{font-size:14px}

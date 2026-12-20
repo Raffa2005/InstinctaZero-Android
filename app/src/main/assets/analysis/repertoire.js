@@ -6,6 +6,7 @@
   const icon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v15M3 4c4-1 6 0 9 2 3-2 5-3 9-2v14c-4-1-6 0-9 2-3-2-5-3-9-2Z"/></svg>';
   window.createRepertoirePanel = function (api) {
     const pending = new Map();
+    let muted=new Set();
     let catalog = [], catalogReady = false, installed = false, settings = {}, results = [], error = '', busy = false;
     let help = false, adjusting = null, expanded = '', generation = 0, lookupId = null, commentEditor = null, addedTo = '';
     const cache = new Map();
@@ -43,10 +44,9 @@
       const side=rep.side || catalog.find(b=>b.id===rep.id)?.side;
       const after=rep.fen?.split(' ')[1];
       const opponent=side && after===side[0];
-      if(kind==='punishment' || kind==='information' || kind==='refutation' || kind==='info-transposition'){
-        if(kind==='info-transposition' && !rep.from_theory)return opponent?'transposition':kind;
-        return opponent?'theory':'information';
-      }
+      if(!opponent && rep.badChoice)return kind==='info-transposition' && !rep.from_theory?'info-transposition':'information';
+      if(kind==='info-transposition')return rep.from_theory?'theory':'transposition';
+      if(kind==='punishment' || kind==='information' || kind==='refutation')return 'theory';
       // A regular recorded edge can start at an illustrative position.
       // Only a real convergence or a move between books merits the fork symbol.
       if(rep.from_theory && kind==='transposition')return 'theory';
@@ -117,7 +117,7 @@
         const next = {...context, history:[...context.history,uci]};
         const projected = data.map(rep => {
           const child = (rep.moves || []).find(move => move.uci === uci);
-          if (child?.position) { rememberMarkers([{...child.position,id:rep.id,from_theory:rep.theory,arrival:child.arrival}],uci+'|'+context.fen);return {...child.position,id:rep.id,from_theory:rep.theory,arrival:child.arrival,name:rep.name,side:rep.side,moves:[],pending:true}; }
+          if (child?.position) { rememberMarkers([{...child.position,id:rep.id,from_theory:rep.theory,arrival:child.arrival,badChoice:child.badChoice}],uci+'|'+context.fen);return {...child.position,id:rep.id,from_theory:rep.theory,arrival:child.arrival,badChoice:child.badChoice,name:rep.name,side:rep.side,moves:[],pending:true}; }
           return {id:rep.id, name:rep.name, side:rep.side, theory:!!child?.theory,
             alternative:!!child?.alternative, kind:child?.kind || 'unknown',
             deviation:child?.deviation ?? (rep.deviation || next.history.length),
@@ -153,6 +153,7 @@
       const requestId=request({action:'catalog'}, data => {
         busy = false;
         if (data.event === 'error') { error = data.message; api.render(); complete?.(error); return; }
+        if(data.muted)muted=new Set(data.muted);
         catalog = data.repertoires || []; catalogReady = true; installed = data.installed;
         lastChange = data.undo || null;
         invalidate();
@@ -188,7 +189,9 @@
       return (!continues && (move.transposition || crosses)?'<span class="rep-route" aria-label="Transposition"></span>':'')+classification(move);
     }
     function classification(move) {
-      if(move.own===false)return '';
+      if(!move.own)return '';
+      if(move.badChoice)return '<span class="rep-badge info">Informational</span>';
+      if(!move.theory)return '';
       if(move.recommendation==='main' || move.recommendation==='unassigned' || move.recommendation==='reply')return '';
       if(move.recommendation==='alternative')return '<span class="rep-badge optional">Alternative</span>';
       const text = move.theory ? move.kind === 'alternative' ? 'Alternative' : move.alternative ? 'Optional line' : '' : labels[move.kind] || 'Informational';
@@ -214,7 +217,7 @@
       }).join('');
     }
     function helpHtml() {
-      return '<div class="rep-guide"><h3>Comments as you go</h3><p>The position’s note appears above the continuations. Tap it to read the full comment, or tap a comment bubble beside a move to read ahead without playing it. Distinct source comments are kept, including notes reached through other move orders.</p><h3>Theory and alternatives</h3><p>The book follows the board position, not your move order. Transpositions automatically show all recorded continuations and position comments; your played game stays unchanged. Main repertoire moves have no extra label. Alternatives are valid choices by your repertoire colour. Opponent replies keep regular labels. The grey book marks your own informational moves. Opponent moves use the ordinary book. Training includes your clear reply to an opponent’s informational move, never asks you to play your own inaccuracy, and skips model-game tails. Exclude blocks extending that route until restored. A move covered elsewhere at the same position is still a book move.</p><h3>Book markers</h3><p>A book marks a covered position in a selected repertoire, including transpositions. A small finish flag means there are no further active book moves from that position, even if informational moves remain. Known positions show their marker immediately; visited positions are cached. Turn markers off here if you prefer a plain board.</p><h3>Separate or combined</h3><p>Choose one or several repertoires. Combined shows each move once; comments and adjustments retain their source. The focused view only filters the move list; board markers check all selected repertoires.</p><h3>Adjust safely</h3><p>Use the sliders beside a move to choose the main recommendation, make another choice optional, delete it, or restore its original label. If imported choices are all alternatives, they are left unranked until you choose a main recommendation. Deleted moves disappear from this repertoire at every transposition. Their dependent data stays recoverable: Undo or Deleted moves in settings restores the route; independent routes stay available. New adjustments apply to that position and move in the chosen repertoire, regardless of move order. A later transposition can rejoin an independently covered position. To extend a line, play a new move or sequence on the board, then tap <b>Add move</b> or <b>Add line</b> below the continuations. The closest covered repertoire is chosen automatically; a tie still asks. The destination is shown before adding. Uncovered moves become ordinary local repertoire moves, including when the source route is informational. Deliberately deleted or excluded moves must be restored first. Create and rename your own repertoires in Home → Repertoire library. Use Write / edit comment beside an adjusted move or in position settings. Comments follow the position through transpositions; Restore source text brings back the unchanged PGN notes. Edits save on this phone immediately and back up privately to your paired PC when reachable. Home → Repertoire library → Backups and restore lists up to 100 versions. A restore first backs up current edits. On a replacement phone, pair the same PC, download its library, then restore a version. Tap <b>Undo</b> after a change, or <b>Undo last repertoire change</b> in settings later—even after restarting. It reverses the whole last edit without moving the analysis board. One step, no redo; changes made before v0.7.3 have no undo record. Source PGNs and archived Lichess games are never rewritten. In the Repertoire tab, the return button also jumps to your nearest earlier repertoire choice or departure position, including transpositions. Other tabs retain notation-only Return to mainline.</p></div>';
+      return '<div class="rep-guide"><h3>Comments as you go</h3><p>The position’s note appears above the continuations. Tap it to read the full comment, or tap a comment bubble beside a move to read ahead without playing it. Distinct source comments are kept, including notes reached through other move orders.</p><h3>Theory and alternatives</h3><p>The book follows the board position, not your move order. Transpositions automatically show all recorded continuations and position comments; your played game stays unchanged. Main repertoire moves have no extra label. Alternatives are valid choices by your repertoire colour. Opponent replies keep regular labels. The grey book marks a known mistake among your choices. Ordinary course examples, follow-ups and opponent moves keep a normal book. Training includes your clear reply to an opponent’s informational move, never asks you to play your own inaccuracy, and skips model-game tails. Exclude blocks extending that route until restored. A move covered elsewhere at the same position is still a book move.</p><h3>Book markers</h3><p>A book marks a covered position in a selected repertoire, including transpositions. A small finish flag means there are no further active book moves from that position, even if informational moves remain. Known positions show their marker immediately; visited positions are cached. Turn markers off here if you prefer a plain board.</p><h3>Separate or combined</h3><p>Choose one or several repertoires. Combined shows each move once; comments and adjustments retain their source. The focused view only filters the move list; board markers check all selected repertoires.</p><h3>Adjust safely</h3><p>Use the sliders beside a move to choose the main recommendation, make another choice optional, delete it, or restore its original label. If imported choices are all alternatives, they are left unranked until you choose a main recommendation. Deleted moves disappear from this repertoire at every transposition. Their dependent data stays recoverable: Undo or Deleted moves in settings restores the route; independent routes stay available. New adjustments apply to that position and move in the chosen repertoire, regardless of move order. A later transposition can rejoin an independently covered position. To extend a line, play a new move or sequence on the board, then tap <b>Add move</b> or <b>Add line</b> below the continuations. The closest covered repertoire is chosen automatically; a tie still asks. The destination is shown before adding. Uncovered moves become ordinary local repertoire moves, including when the source route is informational. Deliberately deleted or excluded moves must be restored first. Create and rename your own repertoires in Home → Repertoire library. Use Write / edit comment beside an adjusted move or in position settings. Comments follow the position through transpositions; Restore source text brings back the unchanged PGN notes. Edits save on this phone immediately and back up privately to your paired PC when reachable. Home → Repertoire library → Backups and restore lists up to 100 versions. A restore first backs up current edits. On a replacement phone, pair the same PC, download its library, then restore a version. Tap <b>Undo</b> after a change, or <b>Undo last repertoire change</b> in settings later—even after restarting. It reverses the whole last edit without moving the analysis board. One step, no redo; changes made before v0.7.3 have no undo record. Source PGNs and archived Lichess games are never rewritten. In the Repertoire tab, the return button also jumps to your nearest earlier repertoire choice or departure position, including transpositions. Other tabs retain notation-only Return to mainline.</p></div>';
     }
     function commentList(entries) {
       const unique = new Map();
@@ -278,14 +281,21 @@
       const message=window.InstinctaZeroPrivacy?.error(error,'Repertoire operation failed. Your saved copy is unchanged.') ?? error;
       return (error ? '<p class="rep-error" role="alert">' + escape(message) + '</p>' : '') + (busy ? '<p class="rep-hint" role="status">Downloading repertoires…</p>' : '') + (editing ? '<p class="rep-hint" role="status">Saving repertoire change…</p>' : addedMessage ? '<div class="rep-change-notice" role="status"><span>' + escape(addedMessage) + '</span>' + (addedTo ? button('added-comment','Comment','aria-label="Comment on added line"' + (results.some(rep => rep.id === addedTo) ? '' : ' disabled')) : '') + (showUndo && lastChange ? button('undo','Undo','aria-label="Undo last repertoire change" data-rep-undo-token="' + escape(lastChange.token) + '"') : '') + '</div>' : '');
     }
+    function trainingSwitch(rep,move){
+      if(move.recommendation!=='alternative' || !move.own || move.badChoice)return '';
+      const key=rep.id+'|'+rep.fen+'|'+move.uci;
+      const on=!muted.has(key);
+      return '<button class="touch-switch '+(on?'on':'')+'" role="switch" aria-checked="'+on+
+        '" data-rep-train="'+escape(rep.id+':'+move.uci)+'"><span>Train '+escape(move.san)+'</span><i></i></button>';
+    }
     function adjustment() {
       const {rep, move} = adjusting;
       if(adjusting.confirmDelete)return '<h3>Delete '+escape(move.san)+'?</h3><p>Removes this repertoire’s move at this position, including transpositions. Dependent lines lose this route, but their data and other routes stay intact. Original PGNs are unchanged.</p><p>Use Undo or Deleted moves in settings to restore it.</p>'+button('confirm-delete','Delete move')+button('cancel','Cancel');
       return '<div class="rep-adjust-header"><h3>' + escape(move.san) + '<small>' + escape(rep.name) + '</small></h3>' + button('cancel','Done') + '</div><div class="rep-button-stack">' +
-        button('move-comment','<span class="fa" aria-hidden="true">&#xf040;</span> &nbsp; Write / edit comment') +
+        trainingSwitch(rep,move)+button('move-comment','<span class="fa" aria-hidden="true">&#xf040;</span> &nbsp; Write / edit comment') +
         (move.theory && move.own && move.recommendation!=='main' ? button('main','★ &nbsp; Make main recommendation') : '') +
         (move.theory && move.own && (rep.moves || []).some(other=>other.uci!==move.uci && other.recommendation==='main') ? button('alternative','☆ &nbsp; Make optional alternative') : '') +
-        (move.own && !['information','refutation'].includes(move.personalLabel)?button('information','ⓘ &nbsp; Informational'):'') +
+        (move.own && !move.badChoice && rep.moves.some(other=>other.theory && other.uci!==move.uci)?button('information','ⓘ &nbsp; Informational'):'') +
         (move.personalLabel!=='analysis'?button('analysis','⊖ &nbsp; Exclude branch'):'') +
         (['information','refutation','analysis','main','alternative'].includes(move.personalLabel)?button('clear_label','↶ &nbsp; Clear personal label'):'') +
         button('delete-move','<span class="fa" aria-hidden="true">&#xf1f8;</span> &nbsp; Delete repertoire move') +
@@ -331,6 +341,7 @@
           (row.comments.length ? '<button class="rep-comment-toggle fa" data-rep-comment="' + escape(row.uci) + '" aria-label="Comments on ' + escape(row.best.move.san) + '" aria-expanded="' + (expanded === row.uci) + '">&#xf075;</button>' : '') +
           '<button class="rep-adjust fa" data-rep-edit="' + escape(row.uci) + '" aria-label="Adjust ' + escape(row.best.move.san) + '">&#xf1de;</button></div>';
         if (expanded === row.uci) content += '<div class="rep-comments">' + commentsHtml(row.comments) + commentActions(row.entries) + '</div>';
+        if(api.trainingIds?.())for(const {rep,move} of row.entries)content+=trainingSwitch(rep,move);
         if (expanded === 'edit:' + row.uci) content += '<div class="rep-edit-sources">' + row.entries.map(({rep,move}) => '<button class="rep-button" data-rep-source="' + escape(rep.id + ':' + move.uci) + '">' + escape(rep.name) + ' ' + badge(move,[{rep,move}]) + '</button>').join('') + '</div>';
       }
       if(routes.length)content+='<div class="rep-routes">'+routes.map(m=>'<button data-rep-play="'+escape(m.uci)+'" aria-label="Possible transposition after '+escape(m.san)+' '+escape(m.reply)+'"><span class="rep-route"></span> '+escape(m.san)+' · '+escape(m.reply)+'</button>').join('')+'</div>';
@@ -380,6 +391,17 @@
         const [id,uci] = el.dataset.repNoteEdit.split(':'), rep = results.find(rep => rep.id === id);
         if(!rep) return; const move = uci === 'current' ? rep : rep.moves.find(move => move.uci === uci);
         if(move) editComment(rep,move.position || move);
+      });
+      panel.querySelectorAll('[data-rep-train]').forEach(el=>el.onclick=()=>{
+        const [id,uci]=el.dataset.repTrain.split(':');
+        const rep=results.find(r=>r.id===id);if(!rep)return;
+        el.disabled=true;
+        request({action:'training_mute',rep:id,fen:rep.fen,uci,off:!muted.has(id+'|'+rep.fen+'|'+uci)},data=>{
+          el.disabled=false;
+          if(data.event==='error')error='Could not change training preference.';
+          else{muted=new Set(data.muted);api.trainingChanged?.();}
+          api.render();
+        });
       });
       panel.querySelectorAll('[data-rep-edit]').forEach(el => el.onclick = () => {
         const row = rows().find(row => row.uci === el.dataset.repEdit); if (!row) return;

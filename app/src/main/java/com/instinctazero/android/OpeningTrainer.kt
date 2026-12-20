@@ -13,22 +13,58 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
     private fun database()=SQLiteDatabase.openOrCreateDatabase(file,null).apply {
         execSQL("CREATE TABLE IF NOT EXISTS schedule(card TEXT PRIMARY KEY, last INTEGER, stability REAL, difficulty REAL, due INTEGER)")
         execSQL("CREATE TABLE IF NOT EXISTS attempts(token TEXT PRIMARY KEY, card TEXT, at INTEGER, correct INTEGER, path TEXT, source TEXT)")
+        execSQL("CREATE TABLE IF NOT EXISTS exposure(fen TEXT PRIMARY KEY, games INTEGER NOT NULL)")
+        execSQL("CREATE TABLE IF NOT EXISTS muted(card TEXT PRIMARY KEY)")
         execSQL("CREATE TABLE IF NOT EXISTS options(id INTEGER PRIMARY KEY, value TEXT)")
     }
-    private data class Step(val parent:Step?,val fen:String,val uci:String,val san:String,val optional:Boolean,val choice:Boolean=false) {
+    private class Step(val parent:Step?,val fen:String,val uci:String,val san:String,val optional:Boolean,val choice:Boolean=false) {
         fun path()=generateSequence(this){it.parent}.takeWhile { it.uci.isNotEmpty() }.toList().asReversed()
     }
-    private class Card(val rep:String,val name:String,val before:Step,val move:String,val san:String,val role:String) {
+    private class Card(val rep:String,val name:String,val before:Step,val move:String,val san:String,val role:String,val game:Int) {
         val key=rep+"|"+before.fen+"|"+move
     }
-    private data class Edge(val fen:String,val move:String,val san:String,val active:Boolean,val optional:Boolean,val kind:String,val inaccurate:Boolean)
-    private var queue=listOf<Card>()
+    private class Question(val cards:List<Card>) {
+        val route=cards.first()
+        val answers=cards.groupBy { it.move }
+    }
+    private data class Edge(val fen:String,val move:String,val san:String,val active:Boolean,val optional:Boolean,val kind:String,val inaccurate:Boolean,val game:Int)
+    private var queue=listOf<Question>()
     private var index=0
     private var session=""
     private var drill=false
+    private val frequency=hashMapOf<String,Int>()
+    private val disabled=hashSetOf<String>()
+    private var readMutes=false
+    fun muted():JSONArray {
+        if(!readMutes) {
+            database().use { db -> db.rawQuery("SELECT card FROM muted",null).use {
+                while(it.moveToNext())disabled.add(it.getString(0))
+            } }
+            readMutes=true
+        }
+        return JSONArray(disabled.toList())
+    }
+    private fun mute(q:JSONObject):JSONObject {
+        muted()
+        val rep=q.getString("rep")
+        val fen=RepertoireStore.position(q.getString("fen"))
+        val move=q.getString("uci")
+        val key="$rep|$fen|$move"
+        val off=q.getBoolean("off")
+        if(off)store.librarySource().use { db ->
+            val book=RepertoireIndexedBook(db,rep)
+            val side=db.rawQuery("SELECT side FROM uz_library WHERE rep=?",arrayOf(rep)).use { require(it.moveToFirst());it.getString(0) }
+            val edge=book.edges(fen).first { it.uci==move }
+            require(book.recommendation(edge,side)=="alternative")
+        }
+        database().use { it.execSQL(if(off)"INSERT OR IGNORE INTO muted VALUES(?)" else "DELETE FROM muted WHERE card=?",arrayOf(key)) }
+        if(off)disabled.add(key) else disabled.remove(key)
+        return JSONObject().put("muted",muted())
+    }
 
     fun handle(q:JSONObject):JSONObject {
         return when(q.getString("action")) {
+            "training_mute" -> mute(q)
             "training_catalog" -> store.catalog().put("options",database().use { db ->
                 db.rawQuery("SELECT value FROM options WHERE id=1",null).use { if(it.moveToFirst())JSONObject(it.getString(0)) else JSONObject() }
             })
@@ -42,7 +78,7 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
             "training_stats" -> plan(q,true)
             "training_close" -> {
                 queue=emptyList();session="";forest=emptyList();selection=emptySet()
-                progress.clear();stats=Progress(emptyList(),0);JSONObject()
+                coverage=emptyMap();frequency.clear();familiarity.clear();progress.clear();stats=Progress(emptyList(),0);JSONObject()
             }
             "training_stop" -> {queue=emptyList();session="";JSONObject()}
             "training_grade" -> grade(q)
@@ -57,19 +93,25 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
     private fun token()=session+":"+index
     private fun current():JSONObject {
         val result=JSONObject().put("stats",stats.json()).put("total",queue.size).put("index",index)
-        val card=queue.getOrNull(index) ?: return result
+        val question=queue.getOrNull(index) ?: return result
+        val card=question.route
         val route=card.before.path()
-        // Give the board the actual route, not a flat SAN caption. Comments are
-        // fetched by the ordinary repertoire tab only when it is opened.
         val root=route.firstOrNull()?.parent ?: card.before
-        store.librarySource().use { db ->
-            val book=RepertoireIndexedBook(db,card.rep)
-            val alternatives=book.edges(card.before.fen).filter { it.active && !book.deleted(it) && it.uci!=card.move }
-            result.put("others",JSONArray(alternatives.map { it.uci }))
+        val answers=JSONArray()
+        for((move,group) in question.answers)answers.put(JSONObject().put("uci",move).put("san",group.first().san)
+            .put("new",group.none { progress.containsKey(it.key) }))
+        // Pace the lead-in, never the player's response. A long familiar stretch
+        // advances rapidly while a short, recently learned one stays legible.
+        val pace=route.map { step ->
+            val previous=step.parent!!
+            val days=familiarity[previous.fen] ?: familiarity[previous.parent?.fen] ?: 0L
+            when { days>=30 -> 65;days>=7 -> 100;days>=1 -> 145;else -> 195 }
         }
         return result.put("token",token()).put("name",card.name).put("fen",card.before.fen)
-            .put("answer",card.move).put("san",card.san).put("role",card.role).put("rep",card.rep)
-            .put("new",!progress.containsKey(card.key)).put("root",root.fen).put("moves",JSONArray(route.map { it.uci })).put("last",card.before.uci)
+            .put("answer",card.move).put("san",card.san).put("rep",card.rep)
+            .put("reps",JSONArray(question.cards.map { it.rep }.distinct())).put("answers",answers)
+            .put("new",answers.getJSONObject(0).getBoolean("new")).put("pace",JSONArray(pace))
+            .put("root",root.fen).put("moves",JSONArray(route.map { it.uci })).put("last",card.before.uci)
     }
 
     // Cache one selected repertoire forest, never one copy per branch. Walk
@@ -84,6 +126,7 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
         require(raw.length() in 1..128 && options.toString().length<=32768)
         val ids=(0 until raw.length()).map { raw.getString(it) }.toSet()
         if(selection==ids && revision==UnifiedRepertoireDatabase.generation.get())return
+        muted()
         val cards=mutableListOf<Card>()
         val snapshot=store.librarySource().use { db ->
             val generation=UnifiedRepertoireDatabase.generation.get()
@@ -92,20 +135,26 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
         }
         val state=hashMapOf<String,ReviewSchedule>()
         database().use { db ->
+            frequency.clear()
+            db.rawQuery("SELECT fen,games FROM exposure",null).use { while(it.moveToNext())if(it.getInt(1)>0)frequency[it.getString(0)]=it.getInt(1) }
             db.rawQuery("SELECT card,last,stability,difficulty,due FROM schedule",null).use {
                 while(it.moveToNext())state[it.getString(0)]=ReviewSchedule(it.getLong(1),it.getDouble(2),it.getDouble(3),it.getLong(4))
             }
         }
         progress.clear();progress.putAll(state)
+        coverage=cards.distinctBy { Triple(it.rep,it.before.fen,it.game) }.groupingBy { it.before.fen }.eachCount()
         forest=cards;selection=ids;revision=snapshot
     }
-    private fun eligible(card:Card,branch:String?,alternatives:Boolean):Boolean {
-        if(!alternatives && card.role=="alternative")return false
+    private fun eligible(card:Card,branch:String?):Boolean {
+        if(card.role=="alternative" && card.key in disabled)return false
+        if(branch==null && disabled.isEmpty())return true
         var node:Step?=card.before
         while(node!=null){
             if(node.fen==branch)return true
-            if(!alternatives && node.choice)return false
-            node=node.parent
+            val parent=node.parent
+            if(node.choice && parent!=null && disabled.isNotEmpty() &&
+                card.rep+"|"+parent.fen+"|"+node.uci in disabled)return false
+            node=parent
         }
         return branch==null
     }
@@ -129,20 +178,86 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
             .put("known",counts[2]).put("due",due)
     }
 
+    private val familiarity=hashMapOf<String,Long>()
+    private var coverage=mapOf<String,Int>()
+
+    // Group before scheduling: an overdue alternative pulls in the whole
+    // position. Equal moves in overlapping books are asked just once.
+    private fun order(positions:Map<String,List<Card>>,now:Long):List<Question> {
+        val pending=linkedMapOf<String,Question>()
+        familiarity.clear()
+        for((fen,cards) in positions){
+            val earliest=cards.minOf { progress[it.key]?.due ?: 0L }
+            familiarity[fen]=cards.minOf { c->progress[c.key]?.let { (it.due-it.last)/ReviewSchedule.DAY } ?: 0L }
+            if(drill || earliest<=now)pending[fen]=Question(cards)
+        }
+        if(drill)return pending.values.toList()
+        fun priority(q:Question):Double {
+            val card=q.route
+            // Discount a nearby ancestor's exposure for unseen lines. Do not
+            // pass the start position's ubiquitous count into every opening.
+            var exposure=frequency[card.before.fen]?.toDouble() ?: 0.0
+            if(exposure==0.0){
+                var node=card.before.parent?.parent
+                var weight=.18
+                while(node?.parent!=null && weight>.002){
+                    val games=frequency[node.fen]
+                    if(games!=null){exposure=games*weight;break}
+                    weight*=.22;node=node.parent?.parent
+                }
+            }
+            val relevance=1.0+kotlin.math.ln1p(exposure)+.55*kotlin.math.ln((coverage[card.before.fen] ?: 1).toDouble())
+            val need=q.cards.maxOf { c->
+                val state=progress[c.key]
+                if(state==null)1.0 else {
+                    val interval=(state.due-state.last).coerceAtLeast(ReviewSchedule.DAY)
+                    1.0+.65*((now-state.due).toDouble()/interval).coerceIn(0.0,1.0)
+                }
+            }
+            return relevance*need
+        }
+        // Stable bands keep nearby lessons together in course order. A common
+        // new continuation can outrank a stale sideline. Always lead it in
+        // with its own pending ancestors, even if they scored lower.
+        val bands=pending.values.groupBy { kotlin.math.floor(kotlin.math.ln(priority(it))/.32).toInt() }
+        return buildList {
+            for(band in bands.keys.sortedDescending()){
+                val books=bands.getValue(band).groupBy { it.route.rep }
+                val previous=lastOrNull()?.route?.rep
+                for(rep in books.keys.sortedBy { it!=previous })for(q in books.getValue(rep)){
+                    val card=q.route
+                    if(card.before.fen !in pending)continue
+                    for(step in card.before.path()){
+                        val before=step.parent!!.fen
+                        if(pending[before]?.cards?.any { it.rep==rep }==true)add(pending.remove(before)!!)
+                    }
+                    pending.remove(card.before.fen)?.let(::add)
+                }
+            }
+        }
+    }
+
     private fun plan(q:JSONObject,preview:Boolean):JSONObject {
         val settings=q.getJSONObject("options")
         load(settings)
         val branch=q.optString("branch").takeIf { it.isNotBlank() }?.let(RepertoireStore::position)
-        val alternatives=settings.optBoolean("alternatives")
-        val cards=forest.asSequence().filter { eligible(it,branch,alternatives) }.distinctBy { it.key }.toList()
+        val scoped=forest.asSequence().filter { eligible(it,branch) }
+        // Keep a route through the chosen branch first, but include other
+        // enabled answers at that exact position reached by transposition.
+        val cards=if(branch==null)scoped.distinctBy { it.key }.toList() else {
+            val inside=scoped.toList()
+            val fens=inside.mapTo(hashSetOf()){it.before.fen}
+            (inside.asSequence()+forest.asSequence().filter { it.before.fen in fens && eligible(it,null) })
+                .distinctBy { it.key }.toList()
+        }
         val now=clock()
         val totals=Progress(cards,now)
         if(preview)return totals.json()
         stats=totals;index=0;session=UUID.randomUUID().toString()
         drill=q.optBoolean("drill")
         database().use { db -> db.execSQL("INSERT OR REPLACE INTO options VALUES(1,?)",arrayOf(settings.toString())) }
-        queue=cards.filter { card -> drill || (progress[card.key]?.due ?: 0)<=now }
-        return current().put("available",cards.size)
+        queue=order(totals.positions,now)
+        return current().put("available",totals.positions.size)
     }
 
     private fun collect(db:SQLiteDatabase,rep:String,cards:MutableList<Card>) {
@@ -158,10 +273,12 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
         val children=hashMapOf<Int,MutableList<Pair<Int,Edge>>>()
         // A course may flag a candidate with ?, ?? or ?! inside an illustration.
         // Such a move must not be required as the response.
-        val glyphs=if("nags" in RepertoirePositionBook.readColumns(db))"n.nags" else "NULL"
+        val columns=RepertoirePositionBook.readColumns(db)
+        val game=if("game_number" in columns)"n.game_number" else "0"
+        val glyphs=if("nags" in columns)"n.nags" else "NULL"
         val inaccurate=Regex("""\b[246]\b""")
         db.rawQuery("""SELECT o.origin,o.ordinal,n.parent_id,CASE WHEN o.origin=2 THEN o.before_fen END,
-                   o.fen,o.uci,o.san,o.active,o.optional,o.kind,$glyphs
+                   o.fen,o.uci,o.san,o.active,o.optional,o.kind,$glyphs,$game
             FROM uz_occurrences o LEFT JOIN nodes n ON o.origin=0 AND n.id=o.ordinal
             WHERE o.rep=? AND o.allowed=1
             AND (o.origin!=2 OR NOT EXISTS (SELECT 1 FROM uz_entries e WHERE e.rep=o.rep AND e.entry_key=o.path AND (e.deleted=1 OR e.kind='analysis')))
@@ -172,7 +289,7 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
                     if(r.getInt(7)==1)roots.add(id to Step(null,r.getString(4),"","",false))
                     continue
                 }
-                val edge=Edge(r.getString(4),r.getString(5),r.getString(6),r.getInt(7)==1,r.getInt(8)==1,r.getString(9),r.getString(10)?.let(inaccurate::containsMatchIn)==true)
+                val edge=Edge(r.getString(4),r.getString(5),r.getString(6),r.getInt(7)==1,r.getInt(8)==1,r.getString(9),r.getString(10)?.let(inaccurate::containsMatchIn)==true,r.getInt(11))
                 if(!StudyDatabase.uciPattern.matches(edge.move))continue
                 if(r.getInt(0)==2) local.getOrPut(r.getString(3)){mutableListOf()}.add(edge)
                 else children.getOrPut(r.getInt(2)){mutableListOf()}.add(id to edge)
@@ -187,6 +304,7 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
             }
         }
         val informational=setOf("refutation","information","analysis")
+        val book=RepertoireIndexedBook(db,rep)
         val visitedLocal=hashSetOf<String>()
         fun walk(id:Int?,at:Step,depth:Int) {
             if(depth>512)return
@@ -196,6 +314,7 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
             val chosen=preferred[at.fen]
             val main=source.any {it.second.active && !it.second.optional} || additions.any {it.active && !it.optional}
             fun visit(child:Int?,edge:Edge) {
+                if(own && edge.inaccurate && edge.optional && book.badChoice(at.fen,edge.move))return
                 val optional=own && (if(chosen!=null)edge.move!=chosen else edge.optional && (!at.optional || main))
                 val next=Step(at,edge.fen,edge.move,edge.san,edge.optional,optional)
                 if(!edge.active) {
@@ -205,16 +324,15 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
                         val replies=(if(child==null)emptyList() else children[child].orEmpty()).map { it.second }+local[edge.fen].orEmpty()
                         val choices=replies.filter { !it.inaccurate && it.kind!="model_game" && it.kind!="refutation" &&
                             edge.fen+"|"+it.move !in illustrative }.distinctBy { it.move }
-                        val reply=choices.firstOrNull { it.move==preferred[edge.fen] }
-                            ?: choices.singleOrNull { it.active && !it.optional }
-                            ?: choices.singleOrNull() ?: return
-                        val card=Card(rep,name,next,reply.move,reply.san,"response")
-                        cards.add(card)
+                        val valid=choices.filter { it.active }
+                        val repliesToTrain=valid.ifEmpty { listOfNotNull(choices.firstOrNull { it.move==preferred[edge.fen] } ?: choices.singleOrNull()) }
+                        for(reply in repliesToTrain)cards.add(Card(rep,name,next,reply.move,reply.san,
+                            if(reply.optional && valid.size>1)"alternative" else "response",reply.game))
                     }
                     return
                 }
                 if(own) {
-                    val card=Card(rep,name,at,edge.move,edge.san,if(optional)"alternative" else "main")
+                    val card=Card(rep,name,at,edge.move,edge.san,if(optional)"alternative" else "main",edge.game)
                     cards.add(card)
                 }
                 walk(child,next,depth+1)
@@ -237,15 +355,17 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
 
     // Only opaque edge IDs travel to our paired PC. The archive never receives
     // names of repertoires, comments, positions in plaintext or review records.
-    class Seed(val revision:Long,val selected:Set<String>,val byEdge:Map<String,List<String>>) {
+    class Seed(val revision:Long,val selected:Set<String>,val byEdge:Map<String,List<String>>,val byPosition:Map<String,String>) {
         fun request(account:String)=JSONObject().put("account",account).put("keys",JSONArray(byEdge.keys.toList()))
+            .put("positions",JSONArray(byPosition.keys.toList()))
     }
     fun prepareSeed(q:JSONObject):Seed {
         load(q.getJSONObject("options"))
         val keys=forest.distinctBy { it.key }.groupBy(
             {RepertoirePositionBook.edgeKey(it.before.fen,it.move)},{it.key})
         require(keys.size in 1..100000)
-        return Seed(revision,selection,keys)
+        val positions=forest.map { it.before.fen }.distinct().associateBy { RepertoirePositionBook.edgeKey(it,"") }
+        return Seed(revision,selection,keys,positions)
     }
     fun initialize(seed:Seed,data:JSONObject):JSONObject {
         require(seed.revision==UnifiedRepertoireDatabase.generation.get())
@@ -268,11 +388,24 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
             for(key in seed.byEdge.getValue(id))records[key]=preset
         }
         val result=JSONObject().put("games",games).put("matched",records.size)
-        if(records.isEmpty() || games<=0)return result
+        if(games<=0)return result
+        val counts=hashMapOf<String,Int>()
+        val reached=data.optJSONObject("positions")
+        if(reached!=null)for(id in reached.keys()){
+            val count=reached.getInt(id)
+            require(count in 1..games)
+            counts[seed.byPosition.getValue(id)]=count
+        }
+        if(records.isEmpty() && counts.isEmpty())return result
         database().use { db ->
             db.beginTransaction()
             try {
-                for(table in listOf("schedule","attempts"))db.execSQL(
+                if(reached!=null)db.compileStatement("INSERT OR REPLACE INTO exposure VALUES(?,?)").use { insert ->
+                    for(fen in seed.byPosition.values){
+                        insert.bindString(1,fen);insert.bindLong(2,(counts[fen] ?: 0).toLong());insert.executeInsert()
+                    }
+                }
+                if(records.isNotEmpty())for(table in listOf("schedule","attempts"))db.execSQL(
                     "DELETE FROM $table WHERE substr(card,1,instr(card,'|')-1) IN (${seed.selected.joinToString(","){"?"}})",
                     seed.selected.toTypedArray())
                 db.compileStatement("INSERT INTO schedule VALUES(?,?,?,?,?)").use { insert ->
@@ -284,6 +417,8 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
                 db.setTransactionSuccessful()
             } finally {db.endTransaction()}
         }
+        if(reached!=null){frequency.keys.removeAll(seed.byPosition.values.toHashSet());frequency.putAll(counts)}
+        if(records.isEmpty())return result
         progress.keys.removeAll { it.substringBefore('|') in seed.selected }
         progress.putAll(records)
         queue=emptyList();session=""
@@ -292,30 +427,38 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
 
     private fun grade(q:JSONObject):JSONObject {
         require(!drill && q.getString("token")==token() && index<queue.size)
-        val card=queue[index]
+        val question=queue[index]
+        val move=q.getString("uci")
+        val matched=question.answers.getValue(move)
         val correct=q.getBoolean("correct")
         val now=clock()
+        val updates=hashMapOf<String,ReviewSchedule>()
         database().use { db ->
             db.beginTransaction()
             try {
-                val last=db.rawQuery("SELECT last,stability,difficulty,due FROM schedule WHERE card=?",arrayOf(card.key)).use {
-                    if(it.moveToFirst())ReviewSchedule(it.getLong(0),it.getDouble(1),it.getDouble(2),it.getLong(3)) else null
+                for(card in matched){
+                    val old=progress[card.key]
+                    val guided=old==null && matched.none { it.key in progress }
+                    val path=card.before.path().joinToString(" "){it.uci}
+                    val attempt=token()+"|"+card.key
+                    db.execSQL("INSERT OR IGNORE INTO attempts VALUES(?,?,?,?,?,?)",
+                        arrayOf<Any>(attempt,card.key,now,if(correct && !guided)1 else 0,path,if(guided)"introduction" else "move"))
+                    if(!db.compileStatement("SELECT changes()").use { it.simpleQueryForLong()>0 })continue
+                    val next=ReviewSchedule.next(old,now,correct).let {
+                        if(guided)it.copy(due=now+600_000L) else it
+                    }
+                    db.execSQL("INSERT OR REPLACE INTO schedule VALUES(?,?,?,?,?)",
+                        arrayOf<Any>(card.key,next.last,next.stability,next.difficulty,next.due))
+                    updates[card.key]=next
                 }
-                val next=ReviewSchedule.next(last,now,correct)
-                val path=card.before.path().joinToString(" "){it.uci}
-                db.execSQL("INSERT OR IGNORE INTO attempts VALUES(?,?,?,?,?,?)",
-                    arrayOf<Any>(token(),card.key,now,if(correct)1 else 0,path,"review"))
-                val inserted=db.compileStatement("SELECT changes()").use { it.simpleQueryForLong()>0 }
-                if(inserted)db.execSQL("INSERT OR REPLACE INTO schedule VALUES(?,?,?,?,?)",
-                    arrayOf<Any>(card.key,next.last,next.stability,next.difficulty,next.due))
                 db.setTransactionSuccessful()
-                if(inserted){
-                    stats.count(card.before.fen,-1)
-                    progress[card.key]=next
-                    stats.count(card.before.fen,1)
-                }
-                return JSONObject().put("due",if(inserted)next.due else last?.due).put("stats",stats.json())
             } finally {db.endTransaction()}
         }
+        val fen=question.route.before.fen
+        stats.count(fen,-1)
+        progress.putAll(updates)
+        stats.count(fen,1)
+        familiarity[fen]=question.cards.minOf { c->progress[c.key]?.let { (it.due-it.last)/ReviewSchedule.DAY } ?: 0L }
+        return JSONObject().put("due",matched.minOf { progress.getValue(it.key).due }).put("stats",stats.json())
     }
 }

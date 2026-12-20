@@ -73,9 +73,9 @@ class RepertoireStoreTest {
         val engine=trainer()
         val first=engine.handle(start)
         assertEquals("e2e4",first.getString("answer"))
-        val grade=JSONObject().put("action","training_grade").put("token",first.getString("token")).put("correct",true)
-        assertEquals(time+2*ReviewSchedule.DAY,engine.handle(grade).getLong("due"))
-        assertEquals(time+2*ReviewSchedule.DAY,engine.handle(grade).getLong("due"))
+        val grade=JSONObject().put("action","training_grade").put("token",first.getString("token")).put("uci","e2e4").put("correct",true)
+        assertEquals(time+600_000L,engine.handle(grade).getLong("due"))
+        assertEquals(time+600_000L,engine.handle(grade).getLong("due"))
         val second=engine.handle(JSONObject().put("action","training_next").put("token",first.getString("token")))
         assertEquals("g1f3",second.getString("answer"))
         assertEquals("e7e5",second.getString("last"))
@@ -116,6 +116,46 @@ class RepertoireStoreTest {
         assertEquals(1,OpeningTrainer(store,context.filesDir){today}.handle(q.put("action","training_stats")).getInt("known"))
     }
 
+    @Test fun frequentUnseenPositionCanPrecedeAnOverdueSidelineAfterRestart() {
+        val today=200*ReviewSchedule.DAY
+        val engine=OpeningTrainer(store,context.filesDir){today}
+        val settings=JSONObject().put("ids",JSONArray(listOf("white")))
+        val q=JSONObject().put("action","training_start").put("options",settings)
+        val seed=engine.prepareSeed(q)
+        val rare=fen(listOf("e2e4","e7e5"))
+        val common=fen(listOf("e2e4","f7f6"))
+        val dates=JSONObject().put(RepertoirePositionBook.edgeKey(root,"e2e4"),JSONArray(listOf(today)))
+            .put(RepertoirePositionBook.edgeKey(rare,"g1f3"),JSONArray(listOf(today-100*ReviewSchedule.DAY)))
+        val counts=JSONObject().put(RepertoirePositionBook.edgeKey(common,""),120)
+        engine.initialize(seed,JSONObject().put("games",150).put("played",dates).put("positions",counts))
+        val reopened=OpeningTrainer(store,context.filesDir){today}
+        val first=reopened.handle(q)
+        assertEquals(common,first.getString("fen"))
+        assertTrue(first.getBoolean("new"))
+        assertEquals(rare,reopened.handle(JSONObject().put("action","training_next").put("token",first.getString("token"))).getString("fen"))
+    }
+
+    @Test fun alternativesShareADuePositionButKeepIndividualResultsAndPreferences() {
+        addLine(listOf("d2d4"))
+        edit(listOf("e2e4"),"main")
+        val today=100*ReviewSchedule.DAY
+        val engine=OpeningTrainer(store,context.filesDir){today}
+        val settings=JSONObject().put("ids",JSONArray(listOf("white")))
+        val q=JSONObject().put("action","training_start").put("options",settings)
+        val seed=engine.prepareSeed(q)
+        val dates=JSONObject().put(RepertoirePositionBook.edgeKey(root,"e2e4"),JSONArray(listOf(today)))
+        engine.initialize(seed,JSONObject().put("games",1).put("played",dates))
+        val first=engine.handle(q)
+        val both=first.getJSONArray("answers")
+        assertEquals(2,both.length())
+        assertEquals(1,(0..1).count { both.getJSONObject(it).getBoolean("new") })
+        val mute=JSONObject().put("action","training_mute").put("rep","white").put("fen",root).put("uci","d2d4")
+        engine.handle(mute.put("off",true))
+        assertEquals("g1f3",OpeningTrainer(store,context.filesDir){today}.handle(q).getString("answer"))
+        engine.handle(mute.put("off",false))
+        assertEquals(2,engine.handle(q).getJSONArray("answers").length())
+    }
+
     @Test fun reviewIncludesOpponentIllustrationsButNotOwnMistakesOrExcludedMoves() {
         val trainer=OpeningTrainer(store,context.filesDir)
         val options=JSONObject().put("ids",JSONArray(listOf("white"))).put("alternatives",true)
@@ -142,6 +182,10 @@ class RepertoireStoreTest {
         edit(line,"refutation")
         assertEquals("refutation",arrival(line))
         assertEquals("punishment",arrival(line+"g1f3"))
+        fun warning(path:List<String>,rep:String)=store.lookup(request(path,listOf(rep)).put("edgeHints",true))
+            .getJSONArray("results").getJSONObject(0).getBoolean("badChoice")
+        assertFalse(warning(line+"g1f3","white")) // only reply, no bad choice
+        assertTrue(warning(listOf("e2e4","f7f6"),"black")) // competing with ...e5
         options.put("refutations",true) // Legacy preference cannot filter out normal cards.
         assertEquals("g1f3",trainer.handle(start).getString("answer"))
         val backup=store.backupSnapshot()

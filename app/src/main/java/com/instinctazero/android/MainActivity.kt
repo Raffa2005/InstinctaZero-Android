@@ -1450,7 +1450,7 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
             val history=runCatching {
                 call.execute().use { response ->
                     check(response.isSuccessful)
-                    JSONObject(response.body.boundedString(10*1024*1024))
+                    JSONObject(response.body.boundedString(16*1024*1024))
                 }
             }
             if(!bridgeClosed)repertoireExecutor.execute applyHistory@{
@@ -1473,10 +1473,10 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
                 require(requestJson.length <= 128 * 1024)
                 val request = JSONObject(requestJson)
                 val result = when (request.optString("action")) {
-                    "catalog" -> repertoireStore.catalog()
+                    "catalog" -> repertoireStore.catalog().put("muted",trainer.muted())
                     "training_initialize" -> {initializeReviews(id,request);return@execute}
                     "training_close" -> {trainingCall.getAndSet(null)?.cancel();trainer.handle(request)}
-                    "training_catalog","training_options","training_start","training_stats","training_next","training_grade","training_stop" -> trainer.handle(request)
+                    "training_mute","training_catalog","training_options","training_start","training_stats","training_next","training_grade","training_stop" -> trainer.handle(request)
                     "edit" -> { repertoireStore.edit(request); repertoireBackups.edited();JSONObject().put("saved", true).put("undo", repertoireStore.undoInfo() ?: JSONObject.NULL) }
                     "undo" -> { repertoireStore.undo(request.getString("token")); repertoireBackups.edited();JSONObject().put("saved", true).put("undo", JSONObject.NULL) }
                     "routes" -> repertoireStore.routes(request,read)
