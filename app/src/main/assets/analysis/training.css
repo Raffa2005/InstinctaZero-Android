@@ -23,7 +23,12 @@
 #training footer p{margin:0 0 10px;color:#c0bfba;font-size:13px}
 #training footer button,.practice-tools button{border:0;background:#384b4e;border-radius:13px;font:15px Noto;min-height:42px}
 #training footer button,.practice-tools button:last-child{background:#9bdbca;color:#242321}
-#training footer button{width:100%}
+#training footer>button{width:100%}
+.continue-mode{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;font-size:14px}
+.continue-mode>div{display:flex;align-items:center;gap:2px;background:#101b1e;padding:3px;border-radius:12px}
+#training .continue-mode button{font-size:14px;min-height:36px;border-radius:9px;padding:0 10px;color:#c1cdca;background:none}
+#training .continue-mode [aria-pressed=true]{color:#a7dfd1;background:#384b4e}
+@media(max-width:350px){#training .continue-mode button{padding:0 6px;font-size:13px}}
 #training button:disabled,.practice-tools button:disabled{opacity:.45}
 #training button:active,.practice-tools button:active{background:#345751;color:white}
 .practice-name,.practice-tools,
@@ -76,6 +81,9 @@
 .practice-tools [data-train=stop]{flex:none;min-width:42px;padding:0;color:#ddd}
 .practice-tools>span~button{padding:0 10px}
 .practice-tools>span+button:last-child{min-width:30%}
+.practice-tools [data-train=resume]{flex:1;font-size:14px;padding:0 4px;white-space:nowrap}
+.practice-tools [data-train=resume] .fa{margin-right:5px}
+.practice-tools [data-train=resume]+button{flex:none;min-width:24%}
 #training .initialize{display:block;margin:12px 15px 16px;border-radius:12px;background:#384b4e;color:#9bdbca}
 .seed-confirm{margin:auto 18px;padding:20px;border-radius:18px;background:#384b4e;font:15px/1.5 Noto}
 .seed-confirm strong{font-size:18px}

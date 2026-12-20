@@ -111,6 +111,13 @@ class RepertoireStoreTest {
             } }
         }
         assertEquals(listOf("g1f3","f1b5","d2d4"),answers())
+        val first=engine.handle(q)
+        fun ends(question:JSONObject)=question.getJSONArray("answers").getJSONObject(0).getBoolean("lineEnd")
+        fun next(question:JSONObject)=engine.handle(JSONObject().put("action","training_next").put("token",question.getString("token")))
+        assertFalse(ends(first)) // follows ...Nc6
+        val lastInLine=next(first)
+        assertTrue(ends(lastInLine)) // rewinds to the other system
+        assertTrue(ends(next(lastInLine))) // session ends
         dates.put(key(deeper,"f1b5"),JSONArray(listOf(today-42*3_600_000L)))
         assertEquals(listOf("g1f3","f1b5","d2d4"),answers()) // near due
         dates.put(key(deeper,"f1b5"),JSONArray(listOf(today,today-9*ReviewSchedule.DAY)))

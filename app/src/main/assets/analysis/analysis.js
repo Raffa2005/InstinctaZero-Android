@@ -122,7 +122,10 @@
       return;
     }
     const child = remember(move, number, mover);
-    if(answered && child!==mainlineChild(child.parent))promoteVariation(child);
+    if(answered){
+      practice.played(child);
+      if(child!==mainlineChild(child.parent))promoteVariation(child);
+    }
     if (projected && (!child.analysisCache || child.analysisCache.inherited)) child.analysisCache = projected;
     sync([from, to]); onPositionChanged();
   }
@@ -939,7 +942,7 @@
     if(useFish) lines = (fish.server && fish.pcLines.length) ? fish.pcLines : fish.phoneLines;
     const defs = arrows.querySelector('defs').outerHTML;
     if(trainingOrigin && practice.arrow && (practice.feedback || !practice.showEngine)){
-      arrows.innerHTML=defs+arrowLine(practice.arrow,'blue',11,14);return;
+      arrows.innerHTML=defs+arrowLine(practice.arrow,'blue',16,15);return;
     }
     if ((trainingOrigin ? !practice.showEngine : !settings.showArrows) || !lines.length) { arrows.innerHTML = defs; return; }
     const best = lines[0], bestMove = best && best.pv && best.pv[0];
@@ -1329,6 +1332,7 @@
   function setTab(next) {
     gestures.cancel();
     if(trainingOrigin){
+      if(next!==tab)practice.pause();
       if(next==='info'){practice.choose();return;}
       if(tab==='engine' && next!==tab){resetTransport();clearEngine('idle');}
       if(next!=='repertoire')repertoireMarker.hidden=true;

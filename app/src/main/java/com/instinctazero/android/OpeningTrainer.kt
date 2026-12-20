@@ -98,8 +98,16 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
         val card=question.route
         val route=card.before.path()
         val root=route.firstOrNull()?.parent ?: card.before
+        // Pause before a rewind or line switch, not at every known move
+        // skipped between questions. Two routes may transpose to the same FEN.
+        val next=queue.getOrNull(index+1)?.route?.before?.path()
+        val continuation=next?.takeIf { path ->
+            path.size>route.size && path.first().parent?.fen==root.fen &&
+                route.indices.all { path[it].uci==route[it].uci }
+        }?.get(route.size)?.uci
         val answers=JSONArray()
         for((move,group) in question.answers)answers.put(JSONObject().put("uci",move).put("san",group.first().san)
+            .put("lineEnd",move!=continuation)
             .put("new",group.none { progress.containsKey(it.key) }))
         // Pace the lead-in, never the player's response. A long familiar stretch
         // advances rapidly while a short, recently learned one stays legible.

@@ -48,6 +48,18 @@ window.createOpeningTrainer=function(api){
     });
   }
   const matches=g=>g.length===draft.ids.length && g.every(id=>draft.ids.includes(id));
+  const modes={
+    off:['Off','Wait for Next after every move.'],
+    familiar:['Familiar','Pause on new moves and at the end of a line.'],
+    always:['Always','Continue after every correct move.']
+  };
+  function continuationPicker(){
+    const mode=Object.hasOwn(modes,draft.continueMode)?draft.continueMode:'familiar';
+    const choices=Object.entries(modes).map(([key,[label]])=>
+      btn('mode-'+key,label,'aria-pressed="'+(mode===key)+'"')).join('');
+    return '<div class="continue-mode"><span>Auto-continue</span><div role="group" aria-label="Auto-continue">'+
+      choices+'</div></div><p>'+modes[mode][1]+'</p>';
+  }
   function selection(){
     const topY=picker.querySelector('.training-scroll')?.scrollTop || 0;
     const all=draft.ids.length===books.length;
@@ -65,14 +77,15 @@ window.createOpeningTrainer=function(api){
       (draft.ids.length>=2?btn('save',saved?'Forget this group':'+ Save this group','class="save-group"'):'')+
       '</div>'+
       (!card?btn('initialize','Initialize from games','class="initialize" '+(draft.ids.length?'':'disabled')):'')+
-      '<footer><p>Play each answer on the board. Drills don’t change review dates.</p>'+
+      '<footer>'+continuationPicker()+
       btn('apply',card && changed()?'End session & apply':'Done',draft.ids.length?'':'disabled')+'</footer>';
     picker.hidden=false;app.inert=true;
     picker.querySelector('.training-scroll').scrollTop=topY;
   }
   const changed=()=>!matches(options.ids);
   function choose(){
-    if(!loaded || !books.length || busy || saving || failed || solved)return;
+    if(!loaded || !books.length || busy || saving || failed)return;
+    pause();
     draft={...options,ids:[...options.ids],groups:[...options.groups]};
     selection();
   }
@@ -112,9 +125,13 @@ window.createOpeningTrainer=function(api){
     send('start',{options,drill,branch:scoped?api.fen():''},next);
   }
   let remaining=[],revealed=null,pendingSave=null;
-  let transition,walking=false;
+  let transition,walking=false,autoPending=false,answerNode=null;
+  function pause(){
+    if(!autoPending)return;
+    clearTimeout(transition);autoPending=false;paint();
+  }
   function cancelTransition(){
-    clearTimeout(transition);walking=false;
+    clearTimeout(transition);walking=autoPending=false;
     app.classList.remove('training-playing');
   }
   function next(data){
@@ -124,7 +141,7 @@ window.createOpeningTrainer=function(api){
       stop();summary=text;paint();return;
     }
     stats=data.stats;card=data;solved=failed=false;message='';
-    remaining=[...card.answers];revealed=point=null;
+    remaining=[...card.answers];revealed=point=answerNode=null;autoPending=false;
     const steps=api.position(card);
     function follow(){
       if(!steps.length){
@@ -138,7 +155,7 @@ window.createOpeningTrainer=function(api){
   }
   function stop(){
     ++serial;cancelTransition();
-    card=point=null;remaining=[];pendingSave=null;busy=message='';failed=saving=solved=false;revealed=null;
+    card=point=answerNode=null;remaining=[];pendingSave=null;busy=message='';failed=saving=solved=false;revealed=null;
     request({action:'training_stop'},()=>{});
     branch=false;api.arrows();api.refresh();refreshStats();paint();
   }
@@ -147,7 +164,7 @@ window.createOpeningTrainer=function(api){
     if(!origin)return;
     const ids=options.ids || [],single=books.find(b=>b.id===ids[0]);
     const label=card?safe(api.privateText(card.name)):ids.length===1 && single?name(single):ids.length?ids.length+' repertoires':'Training';
-    title.disabled=!books.length || !!busy || saving || failed || solved;
+    title.disabled=!books.length || !!busy || saving || failed;
     const caption='<span>'+label+'</span>'+(!books.length?'':icon('f107'));
     if(caption!==lastTitle)title.innerHTML=lastTitle=caption;
     const status=busy || message || (summary.startsWith('Check')?'Check paired PC':
@@ -163,8 +180,13 @@ window.createOpeningTrainer=function(api){
     }else{
       const count=card.answers.length>1 ? remaining.length+' to play' : '';
       const feedback=failed?'Not saved':message || (remaining.some(a=>a.new)?(count?'New · '+count:'New move'):count || (card.fen.split(' ')[1]==='w'?'White to move':'Black to move'));
-      controls=stopButton+'<span role="status">'+safe(feedback)+'</span>'+(failed?btn('save-review','Save review'):
-        revealed?btn('next','Next',saving?'disabled':''):solved || saving?'':btn('reveal','Show move'));
+      const resume=answerNode || point;
+      const away=resume && api.current()!==resume;
+      const prompt=away && !failed ? btn('resume',icon('f0e2')+' Back to training') :
+        '<span role="status">'+safe(feedback)+'</span>';
+      const manual=revealed || (solved && !autoPending);
+      controls=stopButton+prompt+(failed?btn('save-review','Save review'):
+        manual?btn('next','Next',saving?'disabled':''):'');
     }
     if(controls!==lastTools)tools.innerHTML=lastTools=controls;
     const count=card?(drill?'Drill':'Review')+' · '+(card.total-card.index-Number(solved && !remaining.length))+' left':status || 'Training';
@@ -211,13 +233,17 @@ window.createOpeningTrainer=function(api){
       return false;
     }
     remaining=remaining.filter(a=>a!==answer);
-    solved=true;message='✓ '+answer.san;
+    solved=true;
+    const mode=options.continueMode;
+    autoPending=mode==='always' || (mode!=='off' && !answer.new && !answer.lineEnd);
+    message='✓ '+answer.san+(!autoPending && answer.lineEnd?' · End of line':'');
     saveAnswer(uci,true,()=>{
-      transition=setTimeout(continueQuestion,300);
+      if(autoPending)transition=setTimeout(continueQuestion,300);
     });
     return true;
   }
   function continueQuestion(){
+    autoPending=false;answerNode=null;
     if(!remaining.length){advance();return;}
     solved=false;revealed=null;message='';
     returnToQuestion();
@@ -227,6 +253,11 @@ window.createOpeningTrainer=function(api){
       api.position(card,true);point=api.current();
     }
     api.arrows();paint();
+  }
+  function resume(){
+    if(answerNode && api.returnTo(answerNode))return;
+    answerNode=null;
+    returnToQuestion();
   }
   function initialize(){
     options=draft;dismiss();message=summary='';stamp++;clearTimeout(timer);
@@ -240,7 +271,7 @@ window.createOpeningTrainer=function(api){
   }
   function close(home=false,library=false){
     const wasHome=origin.home;
-    clearTimeout(timer);cancelTransition();serial++;origin=null;card=branch=point=pendingSave=null;dismiss();
+    clearTimeout(timer);cancelTransition();serial++;origin=null;card=branch=point=answerNode=pendingSave=null;dismiss();
     request({action:'training_close'},()=>{});
     app.classList.remove('practising');
     api.restore(home || wasHome,library);
@@ -264,8 +295,9 @@ window.createOpeningTrainer=function(api){
     if(key==='all-start' || key==='branch')return start(key==='branch');
     if(key==='stop')return stop();
     if(key==='save-review')return pendingSave?.();
-    if(key==='next' && revealed && !saving && !failed)return continueQuestion();
-    if(key==='reveal'){returnToQuestion();reveal('');return;}
+    if(key==='resume')return resume();
+    if(key==='next' && (revealed || solved && !autoPending) && !saving && !failed)return continueQuestion();
+    if(key.startsWith('mode-')){draft.continueMode=key.slice(5);selection();return;}
     if(key==='initialize'){
       picker.innerHTML='<div class="seed-confirm"><strong>Initialize from games?</strong><p>Replace reviews in '+draft.ids.length+' selected repertoire'+(draft.ids.length===1?'':'s')+' using your current account’s completed games on the PC. Unplayed moves will be new.</p>'+btn('cancel','Cancel')+btn('confirm','Initialize')+'</div>';
       return;
@@ -296,9 +328,14 @@ window.createOpeningTrainer=function(api){
     message=summary=busy='';app.classList.add('practising');
     paint();catalogue();
   },back,close,attempt,paint,choose,dashboard,
-    moved(){summary='';refreshStats();paint();},
+    pause,
+    played(node){answerNode=node;},
+    moved(){
+      if(answerNode && api.current()!==answerNode)pause();
+      summary='';refreshStats();paint();
+    },
     changed(){if(card)stop();else refreshStats();},
-    get locked(){return !!(walking || card && (solved || saving || failed || busy));},
+    get locked(){return !!(walking || card && (saving || failed || busy));},
     get arrow(){return card && !solved && api.current()===point?revealed || remaining.find(a=>a.new)?.uci:null;},
     get feedback(){return !!revealed;},
     get showEngine(){return !draft && api.tab()==='engine';},
