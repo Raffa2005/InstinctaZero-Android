@@ -23,12 +23,12 @@
   const settings = { leelaLines:0, sfLines:2, sfDepth:16, smartInput: true, nodes: 1000, arrowCount: 8, arrowMode:'best', enabled: true, showArrows: true, backend:'cpu', bookSource:'lichess', bookSpeeds:[], bookRatings:[] };
   let tab = 'moves', panelView = null, promotionPicker = null, nodeId = 0, restoring = false, activeNavigationStop = null, analysisActive = false, bookSettingsDirty = false, persistTimer = null, variationTarget = null;
   let studyContext = { gameId:null, initialFen:START_FEN, title:'Local analysis', subtitle:'Starting position' };
-  const root = { id: 0, fen: START_FEN, san: null, move: null, number: 1, color: 'w', parent: null, children: [], selectedChild: null };
+  let root = { id: 0, fen: START_FEN, san: null, move: null, number: 1, color: 'w', parent: null, children: [], selectedChild: null };
   let cursor = root;
   let legalCache = null, clickChoice = null, clickInput = null;
   const inputEvidence = new window.InstinctaMoveInput.EngineCache(24);
   let treeRevision = 0, renderedTreeRevision = -1, savedRevision = 0, replaceSavedTree = true, loadFailed = false;
-  const dirtyBranches = new Map(), nodeIndex = new Map([[0,root]]);
+  let dirtyBranches = new Map(), nodeIndex = new Map([[0,root]]);
   function changedBranch(parent) {
     const previous=treeRevision++;
     dirtyBranches.set(parent.id,parent); for(const child of parent.children)nodeIndex.set(child.id,child);
@@ -109,13 +109,14 @@
   function resetTransport() { stopFishPosition(); if (!analysisActive || document.hidden || gameLoading || editingPosition()) localFish.close(); stopEngineTransport(); cancelBookRequest(); if (engine.renderFrame != null) cancelAnimationFrame(engine.renderFrame); engine.renderFrame = null; engine.arrowsPending = false; }
   function clearEngine(nextStatus) { if(engine.watchdog)clearTimeout(engine.watchdog);engine.watchdog=null; if (engine.timer) clearTimeout(engine.timer); engine.timer = null; if (engine.requestId && native()) native().cancelAnalysis(engine.requestId); engine.requestId = null; engine.status = nextStatus || 'idle'; engine.lastGood = null; engine.lines = []; engine.stats = null; engine.progress = null; engine.error = ''; renderArrows([]); }
   function commitMove(from, to, promotion, keepClickChoice = false) { if (loadFailed || gameLoading || editingPosition()) return;
-    if(trainingOrigin){practice.answer(from+to+(promotion||''));return;}
     if(!keepClickChoice)clearClickChoice();
     const number = chess.moveNumber(), mover = chess.turn(), uci = from + to + (promotion || '');
     const projected = projectAnalysisToChild(engine.stats, uci, settings.nodes); let move;
     try { move = chess.move({ from, to, promotion }); } catch (_) { move = null; }
     if (!move) { sync(null); return; }
+    const answered=trainingOrigin && practice.attempt(uci);
     const child = remember(move, number, mover);
+    if(answered && child!==mainlineChild(child.parent))promoteVariation(child);
     if (projected && (!child.analysisCache || child.analysisCache.inherited)) child.analysisCache = projected;
     sync([from, to]); onPositionChanged();
   }
@@ -181,8 +182,8 @@
     return true;
   }
   if(window.InstinctaClickChess)clickInput=window.InstinctaClickChess.bindDestinationInput({element:boardEl,ground,
-    enabled:()=>!trainingOrigin && !loadFailed && !restoring && !gameLoading && !editingPosition() && !promotionPicker && ground.state.movable.dests!==null,
-    canTap:to=>settings.smartInput && legalMoves().some(move=>move.to===to),
+    enabled:()=>!loadFailed && !restoring && !gameLoading && !editingPosition() && !promotionPicker && ground.state.movable.dests!==null,
+    canTap:to=>(!trainingOrigin || !practice.question) && settings.smartInput && legalMoves().some(move=>move.to===to),
     tap:destinationTap,correction:()=>cursor.move || null,undo:dragBack,clear:clearClickChoice});
 
   function refreshBoardBounds(runtime, element, redraw) {
@@ -349,7 +350,7 @@
     if(immediate && !retry)start();
     else engine.timer=setTimeout(start,retry?Math.min(5000,1000*2**(engine.attempts-1)):120);
   }
-  function requestBook() { if(trainingOrigin)return; if (document.getElementById?.("app")?.inert || gameLoading || editingPosition()) return;  if (!analysisActive || tab !== 'book' || !native()) { cancelBookRequest(); renderActivePanel(); return; } cancelBookRequest(); bookSettingsDirty = false; book.loading = true; book.error = ''; renderActivePanel(); try { book.requestId = native().requestExplorer(JSON.stringify({...explorerRequest(),fen:chess.fen()})); } catch (_) { book.loading = false; book.error = 'Connection unavailable'; renderActivePanel(); } }
+  function requestBook() { if (document.getElementById?.("app")?.inert || gameLoading || editingPosition()) return;  if (!analysisActive || tab !== 'book' || !native()) { cancelBookRequest(); renderActivePanel(); return; } cancelBookRequest(); bookSettingsDirty = false; book.loading = true; book.error = ''; renderActivePanel(); try { book.requestId = native().requestExplorer(JSON.stringify({...explorerRequest(),fen:chess.fen()})); } catch (_) { book.loading = false; book.error = 'Connection unavailable'; renderActivePanel(); } }
   function projectAnalysisToChild(data, move, targetNodes) {
     const selectedMove = String(move || '');
     if (!data || !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(selectedMove)) return null;
@@ -385,7 +386,7 @@
   function coherentAnalysisSnapshot(data, targetNodes) { if (!data || !Array.isArray(data.lines) || data.search_phase === 'provisional') return null; const joined = joinedPositiveLines(data), authoritative = data.search_phase === 'ready' || data.search_phase === 'final'; if (!joined.lines.length && !authoritative) return null; return Object.assign({}, data, { inherited:false, mobile_backend:settings.backend, target_nodes:targetNodes == null ? data.target_nodes : targetNodes, lines:joined.lines, move_stats:joined.stats }); }
   function applyAnalysisSnapshot(snapshot, status, redraw = true) { engine.lastGood = snapshot; engine.lines = snapshot && Array.isArray(snapshot.lines) ? snapshot.lines : []; engine.stats = snapshot || null; engine.progress = snapshot && snapshot.progress || null; engine.status = status || 'cached'; engine.error = ''; if (redraw) renderArrows(engine.lines); }
   function restoreCachedAnalysis() { const cached = cursor.analysisCache, target = finiteMetric(cached && cached.target_nodes); if (cached && target === settings.nodes && cached.mobile_backend === settings.backend) applyAnalysisSnapshot(cached, cached.inherited ? 'inherited' : 'cached'); else { engine.status = 'idle'; engine.lastGood = null; engine.lines = []; engine.stats = null; engine.progress = null; engine.error = ''; renderArrows([]); } }
-  function onPositionChanged(immediate=false) { if(root.children.length)pasteOffer=null;gestures.cancel(false); if (gameLoading || editingPosition()) return; if (repertoirePanel) repertoirePanel.refresh(); resetTransport(); restoreCachedAnalysis(); scheduleAnalysis(false,immediate); if (tab === 'book') requestBook(); renderActivePanel(); }
+  function onPositionChanged(immediate=false) { if(trainingOrigin)practice.moved(); if(root.children.length)pasteOffer=null;gestures.cancel(false); if (gameLoading || editingPosition()) return; if (repertoirePanel && (!trainingOrigin || tab==='repertoire')) repertoirePanel.refresh(); resetTransport(); restoreCachedAnalysis(); scheduleAnalysis(false,immediate); if (tab === 'book') requestBook(); renderActivePanel(); }
   function finiteMetric(value) { if (value === null || value === undefined || value === '') return null; const number = Number(value); return Number.isFinite(number) ? number : null; }
   function compactCount(value) { const number = Math.max(0, finiteMetric(value) || 0); if (number >= 1000000) return (number / 1000000).toFixed(number >= 10000000 ? 0 : 1).replace(/\.0$/, '') + 'M'; if (number >= 1000) return (number / 1000).toFixed(number >= 100000 ? 0 : 1).replace(/\.0$/, '') + 'K'; return String(Math.round(number)); }
   function whiteEvalText(line) { if (line && line.white_score != null && line.white_score !== 'n/a') return String(line.white_score); const mate = finiteMetric(line && line.white_mate); if (mate !== null) return '#' + mate; const cp = finiteMetric(line && line.white_cp); return cp === null ? '—' : (cp / 100 >= 0 ? '+' : '') + (cp / 100).toFixed(2); }
@@ -503,6 +504,7 @@
     finally{offer.pending=false;button.disabled=false;}
   }
   function movesPanel() {
+    if(trainingOrigin && !root.children.length)return '<div class="moves"></div>';
     if(pasteOffer && !root.children.length){
       return '<div class="moves paste-area"><button data-paste-chess><span class="fa" aria-hidden="true">&#xf0ea;</span>Paste '+pasteOffer.kind.toUpperCase()+'</button></div>';
     }
@@ -513,7 +515,7 @@
     return [cursor===root ? studyContext.rootNote : note(cursor).after,...cursor.children.map(n=>note(n).before)].filter(Boolean);
   }
   function drawAnnotations(){
-    if(trainingOrigin)return;
+    if(trainingOrigin && tab!=='repertoire'){if(hintLayer.firstChild)hintLayer.replaceChildren();return;}
     const notes=chapterNotes();
     window.pgnHints.draw(hintLayer,notes.concat(repertoirePanel?.hints?.() || []),squarePoint);
   }
@@ -569,7 +571,6 @@
       '</div></div>';
   }
   function heading() {
-    if(trainingOrigin)return;
     const chapter=studyContext.course && (library.position() || studyContext.course);
     document.getElementById('chapter-nav').hidden=!chapter || Number(studyContext.course.count)===1 || !!gameLoading;
     if(chapter) {
@@ -601,7 +602,8 @@
     }
     document.querySelector('[data-action="menu"]').classList.toggle('tools-open',tools);
     const marker=document.querySelector('[data-tab="repertoire"]');
-    const summary=repertoirePanel?privacy.text(repertoirePanel.summary()):'';
+    if(trainingOrigin)practice.paint();
+    const summary=repertoirePanel && (!trainingOrigin || tab==='repertoire')?privacy.text(repertoirePanel.summary()):'';
     marker.title=summary || 'Repertoires';
     const outside=summary.startsWith('Outside') || summary.includes('deviation');
     marker.classList.toggle('rep-covered',!!summary && !outside);
@@ -768,7 +770,6 @@
     gestures.interrupt();releasePanel();
   }
   function renderPanel() {
-    if(trainingOrigin){if(practice.hints)paintEngines();return;}
     heading();
     const previewing=!panelView && !gameLoading && tab==='engine' && gestures.update();
     if(interaction && interaction.cursor===cursor && interaction.tab===tab && !panelView && !gameLoading){
@@ -1168,6 +1169,7 @@
     try{await library.open({...c,n:c.n+step});}catch(e){saveNotice('Cannot open chapter');}
   }
   function explorerExamples(){
+    if(trainingOrigin)return '';
     const seen=new Set();
     function games(label,items){
       const rows=(items || []).map(game=>{
@@ -1295,8 +1297,8 @@
   window.InstinctaZero.onAccountChanged = function () { sampleOrigin=null;library.clear();if (studyContext.gameId || gameLoading) resetStudy(); };
   window.InstinctaZero.loadArchivedGame = function (payloadJson) { let payload; try { payload = typeof payloadJson === 'string' ? JSON.parse(payloadJson) : payloadJson; } catch (_) { return false; } return installArchivedGame(payload); };
   window.InstinctaZero.persistStudy = saveStudyNow;
-  window.InstinctaZero.setAnalysisActive = function (active) { if(!active || !analysisActive)interruptInput(); if(!active && persistTimer)saveStudyNow(); const next = !!active; if (next === analysisActive) return; analysisActive = next; if(trainingOrigin){if(next)scheduleAnalysis();else resetTransport();return;} if(repertoirePanel)repertoirePanel.setActive(next && !gameLoading && !editingPosition()); if (!analysisActive) { resetTransport(); if (engine.status === 'starting' || engine.status === 'running') engine.status = 'idle'; renderActivePanel(); return; } if(gameLoading || editingPosition())return; restoreCachedAnalysis(); scheduleAnalysis(); if (tab === 'book') requestBook(); };
-  window.InstinctaZero.handleAndroidBack = function () { if(trainingOrigin && !promotionPicker)return practice.back(); if(library.dismiss() || gestures.cancel())return true; if(library.visible())return library.back(); if(editingPosition()) { positionEditor.close(); return true; } if(gameLoading) { stopGameLoad();if(repertoirePanel)repertoirePanel.setActive(analysisActive,false);onPositionChanged();return true; } if (promotionPicker) { promotionPicker.querySelector('[data-cancel]').click(); return true; } if (panelView) {
+  window.InstinctaZero.setAnalysisActive = function (active) { if(!active || !analysisActive)interruptInput(); if(!active && persistTimer)saveStudyNow(); const next = !!active; if (next === analysisActive) return; analysisActive = next; if(trainingOrigin){repertoirePanel.setActive(next,tab==='repertoire');if(next){scheduleAnalysis();if(tab==='book')requestBook();}else resetTransport();return;} if(repertoirePanel)repertoirePanel.setActive(next && !gameLoading && !editingPosition()); if (!analysisActive) { resetTransport(); if (engine.status === 'starting' || engine.status === 'running') engine.status = 'idle'; renderActivePanel(); return; } if(gameLoading || editingPosition())return; restoreCachedAnalysis(); scheduleAnalysis(); if (tab === 'book') requestBook(); };
+  window.InstinctaZero.handleAndroidBack = function () { if(trainingOrigin && !promotionPicker && !panelView){if(gestures.cancel() || (tab==='repertoire' && repertoirePanel.back()))return true;return practice.back();} if(library.dismiss() || gestures.cancel())return true; if(library.visible())return library.back(); if(editingPosition()) { positionEditor.close(); return true; } if(gameLoading) { stopGameLoad();if(repertoirePanel)repertoirePanel.setActive(analysisActive,false);onPositionChanged();return true; } if (promotionPicker) { promotionPicker.querySelector('[data-cancel]').click(); return true; } if (panelView) {
       if(panelView==='repertoireSettings' && repertoirePanel?.back())return true;
       if(panelView==='confirmReset' || panelView==='confirmDelete')openPanelView('study');
       else closePanelView();
@@ -1314,7 +1316,15 @@
       window.enterView(target.querySelector('i'),from.offsetLeft-target.offsetLeft,0,210);
     }
   }
-  function setTab(next) { gestures.cancel(); if (gameLoading) { if(['info','moves','engine','book','repertoire'].includes(next))gameLoading.tab = next;return; }  if (repertoirePanel && repertoirePanel.isLibrary() && next !== 'repertoire') repertoirePanel.back(); if (!['info','moves','engine','book','repertoire'].includes(next)) return; if (tab === 'book' && next !== 'book') cancelBookRequest(); const refreshBook = panelView === 'bookSettings' && bookSettingsDirty; switchPanel(next); panelView = null; variationTarget = null; tab = next; document.querySelectorAll('.tabs [data-tab]').forEach(item => item.classList.toggle('selected', item.dataset.tab === tab)); renderPanel(); scheduleStudySave(); if (tab === 'repertoire' && repertoirePanel) repertoirePanel.refresh(); if (tab === 'book' || refreshBook) { bookSettingsDirty = false; if (tab === 'book') requestBook(); } }
+  function setTab(next) {
+    gestures.cancel();
+    if(trainingOrigin){
+      if(next==='info'){practice.choose();return;}
+      if(next==='repertoire' || next==='book' || next==='engine')practice.hint();
+      if(tab==='engine' && next!==tab){resetTransport();clearEngine('idle');}
+      if(next!=='repertoire')repertoireMarker.hidden=true;
+    }
+    if (gameLoading) { if(['info','moves','engine','book','repertoire'].includes(next))gameLoading.tab = next;return; }  if (repertoirePanel && repertoirePanel.isLibrary() && next !== 'repertoire') repertoirePanel.back(); if (!['info','moves','engine','book','repertoire'].includes(next)) return; if (tab === 'book' && next !== 'book') cancelBookRequest(); const refreshBook = panelView === 'bookSettings' && bookSettingsDirty; switchPanel(next); panelView = null; variationTarget = null; tab = next; if(trainingOrigin && tab==='engine')scheduleAnalysis(false,true); document.querySelectorAll('.tabs [data-tab]').forEach(item => item.classList.toggle('selected', item.dataset.tab === tab)); renderPanel(); scheduleStudySave(); if (tab === 'repertoire' && repertoirePanel) repertoirePanel.refresh(); if (tab === 'book' || refreshBook) { bookSettingsDirty = false; if (tab === 'book') requestBook(); } }
   function stopActiveNavigation() { if (activeNavigationStop) activeNavigationStop(); }
   function bindRepeatingNavigation(button, target) { let delay = null, repeat = null, active = false; const stop = () => { active = false; if (delay !== null) clearTimeout(delay); if (repeat !== null) clearInterval(repeat); delay = repeat = null; if (activeNavigationStop === stop) activeNavigationStop = null; button.blur(); }; const go = () => { const next = target(); if (!next) { stop(); return false; } restore(next); button.blur(); return true; }; button.onpointerdown = event => { if (button.disabled) return; event.preventDefault(); stopActiveNavigation(); activeNavigationStop = stop; active = true; if (button.setPointerCapture) { try { button.setPointerCapture(event.pointerId); } catch (_) {} } if (!go()) return; delay = setTimeout(() => { if (active) repeat = setInterval(go, 60); }, 150); }; button.onpointerup = button.onpointercancel = button.onlostpointercapture = stop; button.onclick = event => event.preventDefault(); }
   document.querySelectorAll('.tabs [data-tab]').forEach(button=>{
@@ -1334,7 +1344,7 @@
     if(tab==='book' && !book.loading)requestBook();
   });
   document.querySelector('.back').onclick = () => { if (window.InstinctaZero.handleAndroidBack()) return; if (native() && native().leaveAnalysis) native().leaveAnalysis(); };
-  document.querySelectorAll('.actions button').forEach(button => { const action = button.dataset.action; if (action === 'flip') button.onclick = flipBoard; else if (action === 'mainline') button.onclick = returnToMainline; else if (action === 'prev' || action === 'next') bindRepeatingNavigation(button, () => action === 'prev' ? cursor.parent : mainlineChild(cursor)); else button.onclick = () => { const target = action === 'settings' ? (tab === 'book' ? 'bookSettings' : tab === 'repertoire' ? 'repertoireSettings' : 'settings') : 'study'; if (panelView === target) closePanelView(); else openPanelView(target); }; });
+  document.querySelectorAll('.actions button').forEach(button => { const action = button.dataset.action; if (action === 'flip') button.onclick = flipBoard; else if (action === 'mainline') button.onclick = returnToMainline; else if (action === 'prev' || action === 'next') bindRepeatingNavigation(button, () => action === 'prev' ? cursor.parent : mainlineChild(cursor)); else button.onclick = () => { if(trainingOrigin && (action==='menu' || tab==='repertoire'))return practice.choose(); const target = action === 'settings' ? (tab === 'book' ? 'bookSettings' : tab === 'repertoire' ? 'repertoireSettings' : 'settings') : 'study'; if (panelView === target) closePanelView(); else openPanelView(target); }; });
   // An overlay only: never change Chessground's pieces, hit targets, or arrow geometry.
   const hintLayer=document.createElementNS('http://www.w3.org/2000/svg','svg');
   hintLayer.setAttribute('viewBox','0 0 512 512');hintLayer.setAttribute('class','hints');
@@ -1346,7 +1356,7 @@
   repertoireMarker.innerHTML = window.repertoireBookIcon || '';
   boardEl.appendChild(repertoireMarker);
   function showRepertoireMarker(kind, endOfLine) {
-    if(trainingOrigin){repertoireMarker.hidden=true;return;}
+    if(trainingOrigin && tab!=='repertoire'){repertoireMarker.hidden=true;return;}
     const square = cursor.move && cursor.move.to;
     repertoireMarker.hidden = !kind || !square;
     if (repertoireMarker.hidden) return;
@@ -1372,6 +1382,7 @@
   }
   repertoirePanel = window.createRepertoirePanel ? window.createRepertoirePanel({
     isActive:() => analysisActive && !gameLoading && !editingPosition(),
+    trainingIds:()=>trainingOrigin?practice.ids:null,
     key:() => studyContext.gameId || studyContext.course?.rep || (studyContext.repertoireId && 'board:'+studyContext.repertoireId),
     course:()=>{const id=studyContext.course?.rep || studyContext.repertoireId;return id?[id]:null;},
     status:heading,
@@ -1390,58 +1401,82 @@
     if(freshBoard('repertoire',id))repertoirePanel?.openLibrary(id);
     window.InstinctaZero.setAnalysisActive(true);
   };
-  // A training session borrows Chessground and the engine renderer, not the
-  // study tree. Navigation, saving and async analysis never target that tree.
+  // Swap the whole tree and its indexes, not just the cursor. Scratch moves
+  // (including engine lines) must never be serialized into the source study.
+  function snapshot(){
+    return {cursor,root,nodeIndex,nodeId,dirtyBranches,studyContext,tab,pasteOffer,
+      black:ground.state.orientation==='black',fen:chess.fen()};
+  }
+  function positionTree(initialFen,moves,black){
+    const fen=initialFen.split(' ').length===4?initialFen+' 0 1':initialFen;
+    const base={id:0,fen,san:null,move:null,number:1,color:'w',parent:null,children:[]};
+    const tree={cursor:base,root:base,nodeIndex:new Map([[0,base]]),nodeId:0,dirtyBranches:new Map(),
+      studyContext:{initialFen:fen},tab:'moves',pasteOffer:null,black,fen};
+    const board=new Chess(fen);
+    for(const u of moves){
+      const number=board.moveNumber();
+      const m=board.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]});
+      const node={id:++tree.nodeId,parent:tree.cursor,move:{from:m.from,to:m.to,promotion:m.promotion},
+        number,san:m.san,color:m.color,fen:board.fen(),children:[]};
+      tree.nodeIndex.set(node.id,node);
+      tree.cursor.children.push(node);tree.cursor.selectedChild=node;
+      tree.cursor=node;tree.fen=node.fen;
+    }
+    return tree;
+  }
+  function mountTree(tree){
+    if(promotionPicker)promotionPicker.querySelector('[data-cancel]').click();
+    interruptInput();gestures.cancel(false);resetTransport();ground.cancelMove();
+    panelView=variationTarget=null;repertoireMarker.hidden=true;hintLayer.replaceChildren();
+    ({cursor,root,nodeIndex,nodeId,dirtyBranches,studyContext,tab,pasteOffer}=tree);
+    treeRevision++;renderedTreeRevision=-1;
+    chess.load(tree.fen);
+    ground.set({orientation:tree.black?'black':'white'});
+    wrap.classList.toggle('orientation-white',!tree.black);
+    wrap.classList.toggle('orientation-black',tree.black);
+    sync(cursor.move?[cursor.move.from,cursor.move.to]:null);
+    document.querySelectorAll('.tabs [data-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.tab===tab));
+    refreshBoardBounds();
+  }
   function enterTraining(home){
     if(trainingOrigin || editingPosition() || gameLoading || !saveStudyNow())return;
-    const context=repertoireContext();
-    const line=context.entries.map(m=>m.san).join(' ');
-    interruptInput();gestures.cancel(false);resetTransport();localFish.close();
-    repertoirePanel.setActive(false);
-    trainingOrigin={cursor,studyContext,tab,black:ground.state.orientation==='black',fen:chess.fen()};
-    tab='engine';panelView=null;repertoireMarker.hidden=true;hintLayer.replaceChildren();
-    clearEngine('idle');
-    practice.open({home,fen:context.fen,line});
+    const selected=repertoirePanel.selected();
+    trainingOrigin=snapshot();
+    const board=home?positionTree(START_FEN,[],false):positionTree(root.fen,history(),trainingOrigin.black);
+    mountTree(board);
+    localFish.close();clearEngine('idle');
+    practice.open({home,selected});
+    repertoirePanel.setActive(analysisActive,false);
+    onPositionChanged();renderPanel();
   }
-  function orient(black){
-    ground.set({orientation:black?'black':'white'});
-    wrap.classList.toggle('orientation-white',!black);
-    wrap.classList.toggle('orientation-black',black);
-  }
-  function practiceEngine(on){
-    resetTransport();clearEngine('idle');
-    if(on)scheduleAnalysis(false,true);
+  function resumeTraining(tree){
+    mountTree({...tree,tab:'moves'});onPositionChanged();renderPanel();
   }
   practice=window.createOpeningTrainer({
-    safe,request:repertoirePanel.request,selected:repertoirePanel.selected,archived:repertoirePanel.archived,
-    privateText:privacy.text,flip:flipBoard,engine:practiceEngine,panel,lines:paintEngines,
-    hasEngine:()=>settings.enabled || fish.server || fish.local!=='off',
-    reset:()=>sync(null),
-    position(card){
-      practiceEngine(false);ground.cancelMove();
-      const fen=card.fen+' 0 '+(Math.floor(card.moves.length/2)+1);
-      chess.load(fen);cursor={fen,children:[],move:null};
-      studyContext={initialFen:fen};
-      orient(chess.turn()==='b');
-      sync(card.last?[card.last.slice(0,2),card.last.slice(2,4)]:null);refreshBoardBounds();
+    safe,request:repertoirePanel.request,archived:repertoirePanel.archived,
+    privateText:privacy.text,play:playUci,current:()=>cursor,tab:()=>tab,
+    snapshot,atStart:()=>cursor===root && root.fen===START_FEN,fen:()=>repertoireContext().fen,
+    notation:()=>setTab('moves'),refresh:()=>{if(tab==='repertoire')repertoirePanel.refresh();},resume:resumeTraining,
+    caption(text){
+      if(tab!=='engine'){sfScore.hidden=true;title.hidden=false;title.textContent=text;}
     },
-    play(uci){
-      practiceEngine(false);
-      const m=chess.move({from:uci.slice(0,2),to:uci.slice(2,4),promotion:uci[4]});
-      cursor={fen:chess.fen(),children:[],move:null};studyContext={initialFen:cursor.fen};
-      ground.set({fen:cursor.fen,turnColor:color(),dests:{},lastMove:[m.from,m.to]});
+    position(card){
+      const black=card.fen.split(' ')[1]==='b';
+      let tree;
+      try{tree=positionTree(card.root,card.moves,black);}catch(_){}
+      if(!tree || tree.fen.split(' ').slice(0,4).join(' ')!==card.fen)tree=positionTree(card.fen,[],black);
+      resumeTraining(tree);return cursor;
+    },
+    returnTo(node){
+      if(nodeIndex.get(node.id)!==node)return false;
+      setTab('moves');restore(node);return true;
     },
     restore(home,books){
-      practiceEngine(false);ground.cancelMove();
-      const saved=trainingOrigin;trainingOrigin=null;
-      cursor=saved.cursor;studyContext=saved.studyContext;tab=saved.tab;
-      chess.load(saved.fen);orient(saved.black);
-      sync(cursor.move?[cursor.move.from,cursor.move.to]:null);
-      renderedTreeRevision=-1;
+      const saved=trainingOrigin;mountTree(saved);trainingOrigin=null;
+      repertoirePanel.setActive(analysisActive,false);
       if(books){showLibrary('books',home);return;}
       if(home){goHome();return;}
-      repertoirePanel.setActive(analysisActive,false);
-      onPositionChanged();refreshBoardBounds();
+      onPositionChanged();renderPanel();
     }
   });
   loadUiSettings(); loadStudyState(); document.querySelectorAll('.tabs [data-tab]').forEach(item => item.classList.toggle('selected', item.dataset.tab === tab)); renderPanel(); refreshBoardBounds();

@@ -110,6 +110,12 @@ internal class RepertoireIndexedBook(private val db:SQLiteDatabase,private val r
             state==Transition.INFORMATIONAL && active && edge?.kind!="refutation" -> "info-transposition"
             state==Transition.INFORMATIONAL && edge?.kind=="refutation" -> "refutation"
             state==Transition.INFORMATIONAL -> "information"
+            // A phone-imported line has no source occurrence. Mark its reply
+            // without reactivating the route or changing how additions connect.
+            state==Transition.RECONNECTABLE && at(before)?.kind=="information" &&
+                db.rawQuery("""SELECT 1 FROM uz_occurrences o JOIN uz_entries e ON e.rep=o.rep AND e.entry_key=o.path
+                    WHERE o.rep=? AND o.fen=? AND o.origin=2 AND e.kind='information' AND e.deleted IS NOT 1 LIMIT 1""",
+                    arrayOf(rep,before),cancellation).use { it.moveToFirst() } -> "information"
             state==Transition.MISSING && active -> "transposition"
             else -> ""
         }

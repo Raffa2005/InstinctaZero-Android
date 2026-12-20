@@ -236,7 +236,8 @@ test('reset clears the tree and game context, Leela off clears engine state, and
   assert.match(controller, /clearEngine\('off'\)/);
   const setTabBody = functionSource(controller, 'setTab', 'stopActiveNavigation');
   assert.match(setTabBody, /if \(tab === 'book'\) requestBook\(\);/);
-  assert.doesNotMatch(setTabBody, /scheduleAnalysis|cancelAnalysis/);
+  // Normal tabs preserve analysis; practice explicitly opts in on the engine tab.
+  assert.doesNotMatch(setTabBody.replace("if(trainingOrigin && tab==='engine')scheduleAnalysis(false,true);",""), /scheduleAnalysis|cancelAnalysis/);
 });
 
 test('board resize refreshes Chessground cached bounds after layout', async () => {

@@ -89,19 +89,33 @@ class RepertoireStoreTest {
         assertEquals("e2e4",trainer().handle(start).getString("answer"))
     }
 
-    @Test fun practiceDistinguishesExamplesMistakesAndExclusionsAcrossUndo() {
+    @Test fun reviewIncludesOpponentIllustrationsButNotOwnMistakesOrExcludedMoves() {
         val trainer=OpeningTrainer(store,context.filesDir)
         val options=JSONObject().put("ids",JSONArray(listOf("white"))).put("alternatives",true)
         val start=JSONObject().put("action","training_start").put("options",options).put("branch",fen(listOf("e2e4")))
         val line=listOf("e2e4","e7e5")
         fun arrival(path:List<String>)=store.lookup(request(path).put("edgeHints",true)).getJSONArray("results").getJSONObject(0).getString("arrival")
         edit(line,"information")
-        assertEquals(0,trainer.handle(start).getInt("total"))
+        fun answers():List<String> {
+            var step=trainer.handle(start)
+            return buildList { while(step.has("answer")){
+                add(step.getString("answer"))
+                step=trainer.handle(JSONObject().put("action","training_next").put("token",step.getString("token")))
+            } }
+        }
+        assertEquals(listOf("g1f3","d2d4"),answers())
+        assertFalse(trainer.handle(start).has("comments"))
+        options.put("ids",JSONArray(listOf("black")))
+        assertEquals(listOf("e7e5","b8c6"),answers()) // 1...f6 is our own illustrative mistake.
+        options.put("ids",JSONArray(listOf("white")))
+        start.put("branch",fen(line))
+        assertEquals(listOf("g1f3"),answers())
+        start.put("branch",fen(listOf("e2e4")))
         assertTrue(arrival(line).startsWith("info"))
         edit(line,"refutation")
         assertEquals("refutation",arrival(line))
         assertEquals("punishment",arrival(line+"g1f3"))
-        options.put("refutations",true)
+        options.put("refutations",true) // Legacy preference cannot filter out normal cards.
         assertEquals("g1f3",trainer.handle(start).getString("answer"))
         val backup=store.backupSnapshot()
         store.undo(store.undoInfo()!!.getString("token"))
@@ -110,7 +124,9 @@ class RepertoireStoreTest {
         assertEquals("refutation",arrival(line))
         edit(line,"analysis")
         assertEquals("excluded",arrival(line))
-        assertEquals(0,trainer.handle(start).getInt("total")) // No quiz from an illustrative reply.
+        assertEquals(listOf("d2d4"),answers()) // The other course example survives.
+        edit(listOf("e2e4","f7f6","d2d4"),"information")
+        assertTrue(answers().isEmpty())
         edit(line,"clear_label")
         assertTrue(result(line).getBoolean("theory"))
     }

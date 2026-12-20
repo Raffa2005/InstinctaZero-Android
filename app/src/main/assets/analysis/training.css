@@ -1,48 +1,47 @@
 #training:not([hidden]){position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;background:#292928;color:#f1eee8;font:15px Noto,sans-serif}
 #training button,.practice-tools button{border:0;background:transparent;color:inherit;font:inherit;min-height:44px;padding:0 12px}
-#training header,.practice-status,.training-count,.practice-tools,.training-books button{display:flex;align-items:center}
+#training header,.training-books button{display:flex;align-items:center}
 #training header{height:56px;flex:none;background:#222}
-#training header strong,.training-count strong,.training-books span{flex:1}
+#training header strong,.training-books span{flex:1}
 #training header strong{font-size:18px}
 #training header button{width:48px;font-size:18px}
 #training header button:first-child{font-size:33px;line-height:1}
 .training-scroll{flex:1;overflow:auto;min-height:0;padding:5px 15px 20px}
-.training-count{height:46px;padding-left:4px}
-#training .training-count button,#training .save-group{color:#e0c58b;font-size:14px}
-.training-books,.training-options,.train-scope{border-radius:16px;background:#353533;overflow:hidden}
+#training header button:last-child{width:auto;color:#dfc58b;font-size:14px}
+#training .save-group{color:#e0c58b;font-size:14px}
+.training-books,.training-options{border-radius:16px;background:#353533;overflow:hidden}
 .training-books button,#training .touch-switch{width:100%;text-align:left;gap:12px;min-height:48px}
 .training-books button+button,#training .training-options button+button{border-top:1px solid #444442}
 .training-books b{border-radius:7px;width:21px;height:21px;text-align:center;line-height:21px;background:#292928}
 .training-books [aria-checked=true] b{color:#262521;background:#dfc58b}
 .training-books i{width:15px;height:15px;border-radius:50%;background:#ebe7de;box-shadow:0 0 0 1px #999}
 .training-books i.black{background:#151515}
-.training-options,.train-scope{margin-top:12px}
-.train-scope div,.practice-copy div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#c0bbb0;font-size:14px}
-.train-scope div{padding:0 12px 12px;text-align:left}
+.training-options{margin-top:12px}
 #training .touch-switch{display:flex;border-radius:0}
 .train-groups{display:flex;gap:6px;overflow:auto;margin-bottom:8px}
 #training .train-groups button{background:#373736;border-radius:12px;max-width:85%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:none;font-size:13px}
 #training .train-groups [aria-pressed=true]{color:#e3c88a;background:#474338}
 #training footer{background:#222;padding:11px 15px 14px}
 #training footer p{margin:0 0 10px;color:#c0bfba;font-size:13px}
-#training footer div{display:grid;grid-template-columns:1fr 1.4fr;gap:10px}
-#training footer button,#training .practice-message button,.practice-tools button:last-child{background:#3a3a38;border-radius:14px;font-weight:bold}
-#training button[data-train=review],.practice-tools button:last-child{background:#dfc58b;color:#242321}
+#training footer button,.practice-tools button{border:0;background:#454442;border-radius:13px;font:15px Noto;min-height:42px}
+#training footer button,.practice-tools button:last-child{background:#dfc58b;color:#242321}
+#training footer button{width:100%}
 #training button:disabled,.practice-tools button:disabled{opacity:.45}
 #training button:active,.practice-tools button:active{background:#534d3f;color:white}
-.practice-message{margin:auto;padding:20px;text-align:center;display:grid;gap:12px}
-.practice-message strong{font-size:21px}
-.practice-message p{color:#c6c3bd;margin:0 0 12px}
-.practice-status,.practice-name,.practice-tools,
-#app.practising .actions,#app.practising .tabs,#app.practising [data-study-title],#app.practising #chapter-nav{display:none}
-.practising .practice-name{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.practising .practice-status{display:flex;justify-content:space-between;font-size:13px;padding:6px 12px;background:#222;color:#cbc7c0}
-.practice-status b{color:#dfc58b}
-.practice-copy{padding:14px 16px;color:#f0ede7;font-size:15px}
-.practice-copy div{text-align:left;margin-bottom:12px}
-.practice-copy p{line-height:1.55;color:#d4d2cc;margin:8px 0;white-space:pre-line}
-.practising .practice-tools{display:flex;flex:none;padding:6px 12px;gap:8px;color:#d6d4ce}
-.practice-tools button{min-width:48px;font-size:18px}
-.practice-tools [aria-pressed=true]{color:#dfc58b}
-.practice-tools button:last-child{margin-left:auto;min-width:44%;font-size:15px}
-.practising .pv{pointer-events:none}
+.practice-name,.practice-tools,
+#app.practising [data-study-title],#app.practising #chapter-nav,
+.practising [data-tab=info],.practising [data-action=menu],.practising .rep-adjust{display:none}
+.practising .game-title{flex:1}
+.practising .practice-name{display:flex;align-items:center;gap:10px;max-width:100%;height:46px;color:#eee;background:transparent;font:16px Noto;border:none;padding:0 10px 0 0}
+.practice-name span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.practice-name .fa{color:#d7bf8e}
+.practising .practice-tools{display:flex;flex:none;align-items:center;padding:6px 10px 8px;gap:8px;color:#eee;background:#363636}
+.practice-tools>span{font-size:14px;min-width:0;flex:1;padding-left:4px;line-height:1.3}
+.practice-tools button{flex:auto}
+.practice-tools>span~button{flex:none;padding:0 13px;font-size:14px}
+.practice-tools>span+button:last-child{min-width:35%}
+.practising .actions button{width:20%}
+.practising .tabs button[data-tab]{flex-basis:34px}
+.practising .tabs .tab-title{padding-left:9px;font-size:13px}
+.practising .rep-move [data-rep-play]{flex:1}
+.practising .board-wrap{--board-side:min(100vw,100vh - 222px)}
