@@ -3,6 +3,9 @@ package com.instinctazero.android
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -240,8 +243,27 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
     }
 
+    private val audioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    private val audioDevices = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = updateBluetoothOutput()
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = updateBluetoothOutput()
+    }
+
+    private fun updateBluetoothOutput() {
+        if (!webPageLoaded || isDestroyed) return
+        val available = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+            when (it.type) {
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET,
+                AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_HEARING_AID -> true
+                else -> false
+            }
+        }
+        webView.evaluateJavascript("window.InstinctaZero?.onBluetoothOutput?.($available);void 0;", null)
+    }
+
     override fun onResume() {
         super.onResume()
+        audioManager.registerAudioDeviceCallback(audioDevices, null)
         if (::nativeBridge.isInitialized) nativeBridge.resumeRepertoireBackup()
         if (::webView.isInitialized) {
             webView.onResume()
@@ -254,6 +276,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        audioManager.unregisterAudioDeviceCallback(audioDevices)
         // Closing the native calls closes the gateway response body and cancels the SSE search.
         if (::webView.isInitialized && webPageLoaded) webView.evaluateJavascript(
             "window.InstinctaZero&&window.InstinctaZero.persistStudy&&window.InstinctaZero.persistStudy();void 0;",
@@ -1230,6 +1253,7 @@ class MainActivity : ComponentActivity() {
         override fun onPageFinished(view: WebView, url: String) {
             if (AnalysisWebPolicy.isAllowedMainFrameUrl(url)) {
                 webPageLoaded = true
+                updateBluetoothOutput()
                 renderedPrivacy = ""
                 refreshPrivacyDisplay()
                 setAnalysisActive(navigation.screen == ShellScreen.ANALYSIS && libraryRoute!="training" && pendingArchivedGame == null && !pendingBoardEditor && !pendingFresh && !pendingRepertoires)

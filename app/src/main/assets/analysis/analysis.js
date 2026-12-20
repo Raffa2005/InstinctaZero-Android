@@ -22,7 +22,8 @@
   let settingsSection='Board';
   const settings = { leelaLines:0, sfLines:2, sfDepth:16, smartInput: true, moveSounds:true, nodes: 1000, arrowCount: 8, arrowMode:'best', enabled: true, showArrows: true, backend:'cpu', bookSource:'lichess', bookSpeeds:[], bookRatings:[] };
   let tab = 'moves', panelView = null, promotionPicker = null, nodeId = 0, restoring = false, activeNavigationStop = null, analysisActive = false, bookSettingsDirty = false, persistTimer = null, variationTarget = null;
-  const playSound=window.createMoveAudio(()=>settings.moveSounds && analysisActive && !document.hidden);
+  let boardCovered=false;
+  const playSound=window.createMoveAudio(()=>settings.moveSounds && analysisActive && !document.hidden && !boardCovered && !editingPosition());
   let studyContext = { gameId:null, initialFen:START_FEN, title:'Local analysis', subtitle:'Starting position' };
   let root = { id: 0, fen: START_FEN, san: null, move: null, number: 1, color: 'w', parent: null, children: [], selectedChild: null };
   let cursor = root;
@@ -527,10 +528,13 @@
     return [cursor===root ? studyContext.rootNote : note(cursor).after,...cursor.children.map(n=>note(n).before)].filter(Boolean);
   }
   function showBoardNotes(){
-    return !trainingOrigin || tab==='repertoire' || practice.atEnd;
+    return !trainingOrigin || tab==='repertoire' || practice.atEnd || (tab==='progress' && !!practice.studyNote());
+  }
+  function needsRepertoire(){
+    return !trainingOrigin || tab==='repertoire' || practice.atEnd || !!practice.studyNote() || practice.exploring();
   }
   function refreshBoardNotes(){
-    if(showBoardNotes())repertoirePanel?.refresh();
+    if(needsRepertoire())repertoirePanel?.refresh();
     else {
       repertoireMarker.hidden=true;
       if(hintLayer.firstChild)hintLayer.replaceChildren();
@@ -539,7 +543,9 @@
   function drawAnnotations(){
     if(!showBoardNotes()){if(hintLayer.firstChild)hintLayer.replaceChildren();return;}
     const notes=chapterNotes();
-    window.pgnHints.draw(hintLayer,notes.concat(repertoirePanel?.hints?.() || []),squarePoint);
+    const lesson=trainingOrigin && tab==='progress' && practice.studyNote();
+    const hints=lesson?repertoirePanel.lessonNotes(lesson).hints:repertoirePanel?.hints?.();
+    window.pgnHints.draw(hintLayer,notes.concat(hints || []),squarePoint);
   }
   function resultPercentages(result) { const games = finiteMetric(result.games) || (finiteMetric(result.white) || 0) + (finiteMetric(result.draws) || 0) + (finiteMetric(result.black) || 0); const requested = [finiteMetric(result.white_pct), finiteMetric(result.draw_pct), finiteMetric(result.black_pct)]; const counts = [finiteMetric(result.white) || 0, finiteMetric(result.draws) || 0, finiteMetric(result.black) || 0]; const values = requested.every(value => value !== null) ? requested : counts.map(value => games > 0 ? 100 * value / games : 0); const total = values.reduce((sum, value) => sum + Math.max(0, value), 0); return total > 0 ? values.map(value => Math.max(0, value) * 100 / total) : [0, 0, 0]; }
   function resultBar(result, index) { const values = resultPercentages(result); const white = values[0], draw = values[1], black = values[2], whiteEnd = white, drawEnd = white + draw; const label = Math.round(white) + '% white, ' + Math.round(draw) + '% draws, ' + Math.round(black) + '% black'; const percent = value => Math.max(0, Math.min(100, value)) + '%'; const text = (value, x, className) => value < 13 ? '' : '<text' + (className ? ' class="' + className + '"' : '') + ' x="' + percent(x) + '" y="14">' + Math.round(value) + '%</text>'; return '<svg class="result-bar" role="img" aria-label="' + safe(label) + '"><defs><clipPath id="book-bar-' + index + '"><rect width="100%" height="20" rx="10"/></clipPath></defs><g clip-path="url(#book-bar-' + index + ')"><rect class="result-white" width="' + percent(white) + '" height="20"/><rect class="result-draw" x="' + percent(whiteEnd) + '" width="' + percent(draw) + '" height="20"/><rect class="result-black" x="' + percent(drawEnd) + '" width="' + percent(black) + '" height="20"/></g><rect class="result-outline" x="0.25%" y="0.5" width="99.5%" height="19" rx="9.5"/>' + text(white, white / 2, 'on-white') + text(draw, white + draw / 2, '') + text(black, drawEnd + black / 2, '') + '</svg>'; }
@@ -672,7 +678,7 @@
       });
       panel.querySelectorAll('[data-switch]').forEach(button => button.onclick = () => { const key = button.dataset.switch; if(key==='smartInput' || key==='moveSounds'){
         settings[key]=!settings[key];
-        if(key==='smartInput')clearClickChoice();
+        if(key==='smartInput')clearClickChoice();else playSound.sync();
         button.classList.toggle('on',settings[key]);button.setAttribute('aria-checked',settings[key]);saveUiSettings();return;
       } if (key === 'leela') settings.enabled = !settings.enabled; else settings.showArrows = !settings.showArrows; button.classList.toggle('on', key === 'leela' ? settings.enabled : settings.showArrows); button.setAttribute('aria-checked', key === 'leela' ? settings.enabled : settings.showArrows); saveUiSettings(); renderArrows(engine.lines); if (key === 'leela') { if (settings.enabled) { restoreCachedAnalysis(); scheduleAnalysis(); } else {clearEngine('off');scheduleAnalysis();} } });
     } else if (panelView === 'bookSettings') {
@@ -1065,11 +1071,12 @@
           sync(null);restoring=false;saveStudyNow();
         }
         if(repertoirePanel)repertoirePanel.setActive(analysisActive,false);
-        refreshBoardBounds();onPositionChanged();window.enterBoard(-1);
+        playSound.sync();refreshBoardBounds();onPositionChanged();window.enterBoard(-1);
       }
     });
     document.getElementById('app').hidden=true;
     positionEditor.open(setup?.fen || chess.fen({forceEnpassantSquare:true}),setup?.black ?? wrap.classList.contains('orientation-black'),useCurrent,!!setup);
+    playSound.sync();
   }
 
   window.InstinctaZero = window.InstinctaZero || {};
@@ -1158,6 +1165,7 @@
     renderPanel();
   }
   function coverBoard(covered){
+    boardCovered=covered;playSound.sync();
     document.getElementById('app').inert=covered;
     if(covered){repertoirePanel?.setActive(false);resetTransport();}
     else if(analysisActive){
@@ -1327,7 +1335,8 @@
   window.InstinctaZero.onAccountChanged = function () { sampleOrigin=null;library.clear();if (studyContext.gameId || gameLoading) resetStudy(); };
   window.InstinctaZero.loadArchivedGame = function (payloadJson) { let payload; try { payload = typeof payloadJson === 'string' ? JSON.parse(payloadJson) : payloadJson; } catch (_) { return false; } return installArchivedGame(payload); };
   window.InstinctaZero.persistStudy = saveStudyNow;
-  window.InstinctaZero.setAnalysisActive = function (active) { if(!active || !analysisActive)interruptInput(); if(!active && persistTimer)saveStudyNow(); const next = !!active; if (next === analysisActive) return; analysisActive = next; if(trainingOrigin){repertoirePanel.setActive(next,tab==='repertoire');if(next){scheduleAnalysis();if(tab==='book')requestBook();}else resetTransport();return;} if(repertoirePanel)repertoirePanel.setActive(next && !gameLoading && !editingPosition()); if (!analysisActive) { resetTransport(); if (engine.status === 'starting' || engine.status === 'running') engine.status = 'idle'; renderActivePanel(); return; } if(gameLoading || editingPosition())return; restoreCachedAnalysis(); scheduleAnalysis(); if (tab === 'book') requestBook(); };
+  window.InstinctaZero.onBluetoothOutput=playSound.bluetooth;
+  window.InstinctaZero.setAnalysisActive = function (active) { if(!active || !analysisActive)interruptInput(); if(!active && persistTimer)saveStudyNow(); const next = !!active; if (next === analysisActive) return; analysisActive = next; playSound.sync(); if(trainingOrigin){repertoirePanel.setActive(next,needsRepertoire());if(next){scheduleAnalysis();if(tab==='book')requestBook();}else resetTransport();return;} if(repertoirePanel)repertoirePanel.setActive(next && !gameLoading && !editingPosition()); if (!analysisActive) { resetTransport(); if (engine.status === 'starting' || engine.status === 'running') engine.status = 'idle'; renderActivePanel(); return; } if(gameLoading || editingPosition())return; restoreCachedAnalysis(); scheduleAnalysis(); if (tab === 'book') requestBook(); };
   window.InstinctaZero.handleAndroidBack = function () { if(trainingOrigin && !promotionPicker && !panelView){if(gestures.cancel() || (tab==='repertoire' && repertoirePanel.back()))return true;return practice.back();} if(library.dismiss() || gestures.cancel())return true; if(library.visible())return library.back(); if(editingPosition()) { positionEditor.close(); return true; } if(gameLoading) { stopGameLoad();if(repertoirePanel)repertoirePanel.setActive(analysisActive,false);onPositionChanged();return true; } if (promotionPicker) { promotionPicker.querySelector('[data-cancel]').click(); return true; } if (panelView) {
       if(panelView==='repertoireSettings' && repertoirePanel?.back())return true;
       if(panelView==='confirmReset' || panelView==='confirmDelete')openPanelView('study');
@@ -1416,6 +1425,7 @@
     trainingEnd:()=>trainingOrigin && practice.atEnd,
     studyNote:()=>trainingOrigin && tab==='repertoire'?practice.studyNote():null,
     trainingChanged:()=>{if(trainingOrigin)practice.changed();},
+    trainingEdited:()=>{if(trainingOrigin)practice.edited();},
     key:() => studyContext.gameId || studyContext.course?.rep || (studyContext.repertoireId && 'board:'+studyContext.repertoireId),
     course:()=>{const id=studyContext.course?.rep || studyContext.repertoireId;return id?[id]:null;},
     status:heading,
@@ -1490,6 +1500,9 @@
     privateText:privacy.text,current:()=>cursor,uci:moveUci,tab:()=>tab,
     atStart:()=>cursor===root && root.fen===START_FEN,fen:()=>repertoireContext().fen,
     study:()=>setTab('repertoire'),
+    lessonNotes:uci=>repertoirePanel.lessonNotes(uci),
+    studyActions:()=>privacy.html(repertoirePanel.studyActions()),
+    bindActions:()=>repertoirePanel.bind(panel),
     stats:()=>setTab('progress'),panel,showStats:()=>tab==='progress' && !panelView,arrows:()=>renderArrows(engine.lines),refresh:refreshBoardNotes,
     caption(text){
       if(tab!=='engine'){sfScore.hidden=true;title.hidden=false;title.textContent=text;}

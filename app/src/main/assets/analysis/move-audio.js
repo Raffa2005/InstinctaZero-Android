@@ -1,7 +1,27 @@
 // Two short wooden taps generated once, offline. Only actual board steps call
 // play: loading a tree, previewing a PV and rejecting an answer stay silent.
 window.createMoveAudio=function(enabled){
-  let context,move,capture,idle;
+  let context,move,capture,idle,bed,noise,bluetooth=false;
+  // Nonzero, one 16-bit step either side of silence. Loop a balanced
+  // buffer in the audio graph, with no timer or work per sample in JS.
+  function keepWarm(){
+    if(!noise){
+      noise=context.createBuffer(1,context.sampleRate,context.sampleRate);
+      const samples=noise.getChannelData(0);
+      for(let i=0;i<samples.length;i+=2){
+        samples[i]=(Math.random()<.5?-1:1)/32768;
+        samples[i+1]=-samples[i];
+      }
+    }
+    bed=context.createBufferSource();
+    bed.buffer=noise;bed.loop=true;
+    bed.connect(context.destination);bed.start();
+  }
+  function stop(){
+    clearTimeout(idle);
+    if(bed){bed.stop();bed.disconnect();bed=null;}
+    context?.suspend().catch(()=>{});
+  }
   function sample(take){
     const rate=context.sampleRate;
     const buffer=context.createBuffer(1,Math.ceil(rate*(take ? .112 : .074)),rate);
@@ -27,19 +47,30 @@ window.createMoveAudio=function(enabled){
       }
       if(context.state==='suspended')context.resume().catch(()=>{});
       clearTimeout(idle);
-      idle=setTimeout(()=>context.suspend().catch(()=>{}),2500);
+      if(bluetooth){if(!bed)keepWarm();}
+      else idle=setTimeout(stop,2500);
       return context;
     }catch(_){return null;}
   }
   // Unlock WebView audio on a real touch, before automatic training lead-ins.
   document.addEventListener('pointerup',e=>{
-    if(e.target.closest('#board,[data-train=branch],[data-train=all-start],[data-train=next]'))wake();
+    if(bluetooth || e.target.closest('#board,[data-train=branch],[data-train=all-start],[data-train=next]'))wake();
   },{capture:true,passive:true});
-  return function play(san){
+  function sync(){
+    if(!enabled())stop();
+    else if(bluetooth && context)wake();
+    else if(bed)stop();
+  }
+  document.addEventListener('visibilitychange',sync);
+  window.addEventListener('pagehide',stop);
+  function play(san){
     if(!san || !wake())return;
     const source=context.createBufferSource();
     source.buffer=san.includes('x')?capture:move;
     source.connect(context.destination);
     source.start();
-  };
+  }
+  play.sync=sync;
+  play.bluetooth=available=>{bluetooth=available;sync();};
+  return play;
 };

@@ -82,6 +82,9 @@
 .practice-mode button{flex:auto;background:none;color:#b8b8b6;border:0;border-radius:9px;min-height:36px;font:14px Noto}
 .practice-mode [aria-pressed=true]{color:#eee;background:#384b4e}
 .training-dashboard p{margin:9px 0 0;text-align:center;font-size:13px;color:#9bdbca}
+.training-dashboard .lesson-note{margin:0 0 10px;padding:4px 0 4px 10px;border-left:3px solid #88c7b9;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.45;color:#edf4f2}
+.training-dashboard .rep-extend>.rep-button{background:#344e4c;border-color:#629a90;color:#dcf7ed}
+.training-dashboard .rep-add-target{color:#b4d7cf}
 .practice-tools [data-train=stop]{flex:none;min-width:42px;padding:0;color:#ddd}
 .practice-tools>span~button{padding:0 10px}
 .practice-tools>span+button:last-child{min-width:30%}

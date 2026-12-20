@@ -104,6 +104,11 @@ window.createOpeningTrainer=function(api){
       stats=data;paint();
     }),85);
   }
+  function exploring(){
+    return !!(card && point && !busy && (lesson || solved || revealed) &&
+      api.current()!==point && api.current()!==answerNode);
+  }
+  let lastDashboard,shownNode;
   function dashboard(){
     const n=stats?.positions || 0;
     const number=x=>x.toLocaleString();
@@ -113,9 +118,17 @@ window.createOpeningTrainer=function(api){
       '<svg class="progress-track" aria-hidden="true"><rect width="100%" height="100%"/><rect class="learning" width="'+100*(stats.known+stats.learning)/(n||1)+'%" height="100%"/><rect class="known" width="'+100*stats.known/(n||1)+'%" height="100%"/></svg>'+
       '<div class="progress-grid">'+['known','learning','new','due'].map(k=>'<div class="'+k+'"><b>'+number(stats[k])+'</b><span>'+k+'</span></div>').join('')+'</div></section>':mode;
     const note=summary || (importing?busy:'');
-    const html='<div class="training-dashboard">'+output+(note?'<p role="status">'+safe(note)+'</p>':'')+'</div>';
-    if(api.panel.dataset.progress!==html || !api.panel.querySelector('.training-dashboard')){
-      api.panel.innerHTML=html;api.panel.dataset.progress=html;
+    const uci=studyNote();
+    const comments=uci?api.lessonNotes(uci).notes.map(n=>
+      '<p class="lesson-note">'+safe(api.privateText(n.text))+'</p>').join(''):'';
+    const actions=exploring()?api.studyActions():'';
+    const html='<div class="training-dashboard">'+comments+actions+output+
+      (note?'<p role="status">'+safe(note)+'</p>':'')+'</div>';
+    if(lastDashboard!==html || !api.panel.querySelector('.training-dashboard')){
+      api.panel.innerHTML=lastDashboard=html;
+      if(actions)api.bindActions();
+      if(shownNode!==api.current())api.panel.scrollTop=0;
+      shownNode=api.current();
     }
   }
   function start(onlyBranch){
@@ -145,7 +158,7 @@ window.createOpeningTrainer=function(api){
     const steps=api.position(card);
     function follow(){
       if(!steps.length){
-        cancelTransition();point=api.current();busy='';api.arrows();paint();return;
+        cancelTransition();point=api.current();busy='';if(lesson)api.refresh();api.arrows();paint();return;
       }
       const step=steps.shift();
       busy='Playing line…';walking=true;app.classList.add('training-playing');paint();
@@ -337,13 +350,14 @@ window.createOpeningTrainer=function(api){
     message=summary=busy='';app.classList.add('practising');
     paint();catalogue();
   },back,close,attempt,paint,choose,dashboard,
-    pause,studyNote,
+    pause,studyNote,exploring,
     played(node){answerNode=node;},
     moved(){
       if(answerNode && api.current()!==answerNode)pause();
       summary='';refreshStats();paint();
     },
     changed(){if(card)stop();else refreshStats();},
+    edited(){if(!card)refreshStats();},
     get locked(){return !!(walking || card && (saving || failed || busy));},
     get arrow(){return card && !solved && api.current()===point?revealed || lesson?.uci:null;},
     get feedback(){return !!revealed;},

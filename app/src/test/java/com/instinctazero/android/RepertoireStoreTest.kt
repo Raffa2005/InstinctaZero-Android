@@ -65,6 +65,23 @@ class RepertoireStoreTest {
         bytes = fixture.readBytes();fixture.copyTo(File(context.filesDir,"mobile_repertoire.sqlite")); store = RepertoireStore(context)
         store.install(bytes.inputStream(), RepertoireStore.hash(bytes))
     }
+    @Test fun studyingAnExtensionKeepsTheQuestionAndRefreshesTheNextPlan() {
+        val trainer=OpeningTrainer(store,context.filesDir)
+        val options=JSONObject().put("ids",JSONArray(listOf("white")))
+        val start=JSONObject().put("action","training_start").put("options",options)
+        val question=trainer.handle(start)
+        val path=listOf("e2e4","c7c5","g1f3")
+        addLine(path)
+        val token=undoToken()
+        assertTrue(result(path).getBoolean("theory"))
+        assertTrue(trainer.handle(JSONObject().put("action","training_grade").put("token",question.getString("token"))
+            .put("uci","e2e4").put("correct",true)).has("due"))
+        start.put("branch",fen(path.dropLast(1)))
+        assertEquals("g1f3",trainer.handle(start).getString("answer"))
+        store.undo(token)
+        assertFalse(trainer.handle(start).has("answer"))
+    }
+
     @Test fun reviewUsesOrderedContextsSurvivesRefreshAndDrillDoesNotReschedule() {
         val options=JSONObject().put("ids",JSONArray(listOf("white","black"))).put("alternatives",true)
         val start=JSONObject().put("action","training_start").put("options",options)

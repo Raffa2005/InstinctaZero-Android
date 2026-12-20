@@ -242,6 +242,21 @@
     function commentsHtml(comments) {
       return comments.map(note => '<div class="rep-note"><small>' + escape([note.role,...note.sources].filter(Boolean).join(' · ')) + '</small><p>' + escape(note.text) + '</p></div>').join('');
     }
+    // Only the taught move, never sibling answers. Prefer its own notes,
+    // falling back to transposed position notes and then the current position.
+    let lessonCache;
+    function lessonNotes(uci){
+      const fen=api.context().fen;
+      if(lessonCache?.data===results && lessonCache.uci===uci && lessonCache.fen===fen)return lessonCache;
+      const current=visible().filter(rep=>rep.fen===fen).map(rep=>({rep,move:rep}));
+      const moves=current.flatMap(({rep})=>(rep.moves || []).filter(m=>m.uci===uci)
+        .map(move=>({rep,move:move.position && !move.comments?.length ?
+          {...move,comments:move.position.comments}:move})));
+      const notes=commentList(moves);
+      const hints=[...current,...moves].flatMap(({move})=>[
+        ...(move.comments || []),...(move.starting_comments || []),...(move.source_comments || [])]);
+      return lessonCache={data:results,uci,fen,hints,notes:notes.length?notes:commentList(current)};
+    }
     function commentActions(entries) {
       if(api.trainingIds?.())return '';
       return '<div class="rep-comment-actions">' + entries.map(({rep,move}) => '<button class="rep-button" data-rep-note-edit="' + escape(rep.id + ':' + (move.uci || 'current')) + '"><span class="fa" aria-hidden="true">&#xf040;</span> Edit comment' + (entries.length > 1 ? ' · ' + escape(rep.name) : '') + '</button>').join('') + '</div>';
@@ -355,11 +370,16 @@
         if (expanded === 'edit:' + row.uci) content += '<div class="rep-edit-sources">' + row.entries.map(({rep,move}) => '<button class="rep-button" data-rep-source="' + escape(rep.id + ':' + move.uci) + '">' + escape(rep.name) + ' ' + badge(move,[{rep,move}]) + '</button>').join('') + '</div>';
       }
       if(routes.length)content+='<div class="rep-routes">'+routes.map(m=>'<button data-rep-play="'+escape(m.uci)+'" aria-label="Possible transposition after '+escape(m.san)+' '+escape(m.reply)+'"><span class="rep-route"></span> '+escape(m.san)+' · '+escape(m.reply)+'</button>').join('')+'</div>';
-      const extendable = visible().filter(rep => rep.can_add);
-      const automatic = extensionTarget(extendable);
-      if (!api.trainingIds?.() && extendable.length) content += '<div class="rep-extend">' + button('quick-add',(automatic ? automatic.add_count === 1 : extendable.every(rep => rep.add_count === 1)) ? '+ Add move to repertoire' : '+ Add line to repertoire',editing ? 'disabled' : '') + (automatic ? '<small class="rep-add-target">' + escape(automatic.name) + '</small>' : '') + (expanded === 'add' ? '<div class="rep-edit-sources">' + extendable.map(rep => button('add',escape(rep.name),'data-rep-id="' + escape(rep.id) + '"' + (editing ? ' disabled' : ''))).join('') + '</div>' : '') + '</div>';
-      if (!moves.length && (!extendable.length || api.trainingIds?.())) content += '<p class="rep-hint">' + (ended.length ? 'Play on the board to extend this line.' : !results.length || visible().some(rep => rep.pending) ? 'Checking the position…' : 'No recorded continuation.') + '</p>';
+      const add=extensionHtml();
+      if(add)content+=add;
+      else if(!moves.length)content+='<p class="rep-hint">' + (ended.length ? 'Play on the board to extend this line.' : !results.length || visible().some(rep => rep.pending) ? 'Checking the position…' : 'No recorded continuation.') + '</p>';
       return '<div class="repertoire-panel rep-lines">' + content + '</div>';
+    }
+    function extensionHtml(){
+      const extendable=visible().filter(rep=>rep.can_add && rep.fen===api.context().fen);
+      if(!extendable.length)return '';
+      const automatic=extensionTarget(extendable);
+      return '<div class="rep-extend">' + button('quick-add',(automatic ? automatic.add_count === 1 : extendable.every(rep => rep.add_count === 1)) ? '+ Add move to repertoire' : '+ Add line to repertoire',editing ? 'disabled' : '') + (automatic ? '<small class="rep-add-target">' + escape(automatic.name) + '</small>' : '') + (expanded === 'add' ? '<div class="rep-edit-sources">' + extendable.map(rep => button('add',escape(rep.name),'data-rep-id="' + escape(rep.id) + '"' + (editing ? ' disabled' : ''))).join('') + '</div>' : '') + '</div>';
     }
     function saveEdit(id, kind, history, extra = {}) {
       if (editing) return;
@@ -370,7 +390,7 @@
         editing = false; invalidate();
         if ('undo' in data) lastChange = data.undo;
         if (data.event === 'error') { error = data.message; api.render(); }
-        else { error = ''; commentEditor = null; refresh(); if (kind === 'comment' || kind === 'reset_comment') api.closeSettings(); if (isCurrent()) { addedMessage = kind === 'add' ? 'Added to ' + name : (lastChange?.label || 'Updated repertoire') + ' · ' + name; addedTo = kind === 'add' ? id : ''; api.render(); } }
+        else { error = ''; commentEditor = null; api.trainingEdited?.(); refresh(); if (kind === 'comment' || kind === 'reset_comment') api.closeSettings(); if (isCurrent()) { addedMessage = kind === 'add' ? 'Added to ' + name : (lastChange?.label || 'Updated repertoire') + ' · ' + name; addedTo = kind === 'add' ? id : ''; api.render(); } }
       });
     }
     function undoLastChange(token) {
@@ -381,7 +401,7 @@
         editing = false; invalidate();
         if ('undo' in data) lastChange = data.undo;
         if (data.event === 'error') { error = data.message; api.render(); }
-        else { lastChange = null; error = ''; refresh(); addedMessage = 'Change undone · ' + name; api.render(); }
+        else { lastChange = null; error = ''; api.trainingEdited?.(); refresh(); addedMessage = 'Change undone · ' + name; api.render(); }
       });
     }
     function editMove(rep, move) { api.settings(); adjusting = {rep,move}; api.render(); }
@@ -472,6 +492,7 @@
     function summary() { if (!results.length) return ''; if (results.length === 1) return status(results[0]); const count = results.filter(r => r.theory).length; return count ? count + '/' + results.length + ' repertoires' : 'Outside repertoires'; }
     setTimeout(() => loadCatalog(), 0);
     return {html, settingsHtml, bind, refresh, summary, updateMarker, reload:()=>loadCatalog(),
+      lessonNotes,studyActions:()=>notices()+extensionHtml(),
       hints:()=>visible().flatMap(rep=>[...(rep.comments || []),...(rep.source_comments || []),...(rep.moves || []).flatMap(m=>m.starting_comments || []),
         ...((rep.moves || []).filter(m=>expanded===m.uci).flatMap(m=>m.comments || []))]),
       intersection:() => Math.max(-1,...visible().map(rep=>Number.isInteger(rep.intersection)?rep.intersection:-1)),
