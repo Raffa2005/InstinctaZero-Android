@@ -89,6 +89,33 @@ class RepertoireStoreTest {
         assertEquals("e2e4",trainer().handle(start).getString("answer"))
     }
 
+    @Test fun historyResetIsScopedRepeatableAndStatsRespectBranchAndNewMoves() {
+        val today=100*ReviewSchedule.DAY
+        val engine=OpeningTrainer(store,context.filesDir){today}
+        val settings=JSONObject().put("ids",JSONArray(listOf("white"))).put("alternatives",true)
+        val q=JSONObject().put("action","training_stats").put("options",settings)
+        assertEquals(3,engine.handle(q).getInt("new"))
+        val seed=engine.prepareSeed(q)
+        val key=RepertoirePositionBook.edgeKey(root,"e2e4")
+        assertEquals("800fcd596562661acb58f71d750a7481",key) // paired PC: initial position, e4
+        val ids=seed.request("selected").getJSONArray("keys")
+        assertTrue((0 until ids.length()).map(ids::getString).contains(key))
+        val evidence=JSONObject().put("games",3).put("played",JSONObject().put(key,
+            JSONArray(listOf(99L,90L,82L).map { it*ReviewSchedule.DAY })))
+        repeat(2){assertEquals(1,engine.initialize(seed,evidence).getInt("matched"))}
+        assertEquals(1,engine.handle(q).getInt("known"))
+        assertEquals(1,engine.handle(q.put("branch",fen(listOf("e2e4","e7e5")))).getInt("positions"))
+        q.remove("branch")
+        val first=engine.handle(q.put("action","training_start"))
+        assertEquals("g1f3",first.getString("answer"));assertTrue(first.getBoolean("new"))
+        assertEquals(listOf("e2e4","e7e5"),first.getJSONArray("moves").let { l-> (0 until l.length()).map(l::getString) })
+        assertFalse(engine.handle(q.put("drill",true)).getBoolean("new"))
+        val black=engine.prepareSeed(JSONObject().put("options",JSONObject().put("ids",JSONArray(listOf("black")))))
+        engine.initialize(black,JSONObject().put("games",1).put("played",JSONObject().put(
+            RepertoirePositionBook.edgeKey(fen(listOf("e2e4")),"e7e5"),JSONArray(listOf(today)))))
+        assertEquals(1,OpeningTrainer(store,context.filesDir){today}.handle(q.put("action","training_stats")).getInt("known"))
+    }
+
     @Test fun reviewIncludesOpponentIllustrationsButNotOwnMistakesOrExcludedMoves() {
         val trainer=OpeningTrainer(store,context.filesDir)
         val options=JSONObject().put("ids",JSONArray(listOf("white"))).put("alternatives",true)

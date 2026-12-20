@@ -45,3 +45,36 @@
 .practising .tabs .tab-title{padding-left:9px;font-size:13px}
 .practising .rep-move [data-rep-play]{flex:1}
 .practising .board-wrap{--board-side:min(100vw,100vh - 222px)}
+#app:not(.practising) [data-tab=progress]{display:none}
+.training-dashboard{padding:10px 14px;max-width:580px;margin:auto;color:#ddd}
+.progress-stats header,.practice-mode{display:flex;align-items:center;justify-content:space-between}
+.progress-stats header{font-size:15px}
+.progress-stats header b{font:16px Noto;font-variant-numeric:tabular-nums;color:#f2eee6}
+.progress-track{width:100%;height:7px;border-radius:4px;display:block;margin:10px 0;fill:#636362}
+.progress-grid{display:grid;grid-template-columns:repeat(4,1fr);margin:0 -4px 12px}
+.progress-grid>div{text-align:center;color:#e0e0df}
+.progress-grid b{display:block;font:18px Noto;line-height:24px;font-variant-numeric:tabular-nums}
+.progress-grid span{text-transform:capitalize;font-size:12px;color:#c5c4bf}
+.progress-stats .known{color:#abd2ab;fill:#94bd96}
+.progress-stats .learning{color:#e6cc94;fill:#d7b975}
+.progress-grid .due{border-left:1px solid #525250}
+.practice-mode{flex:none;min-width:42%;border-radius:11px;padding:3px;background:#282827}
+.practice-mode button{flex:auto;background:none;color:#b8b8b6;border:0;border-radius:9px;min-height:36px;font:14px Noto}
+.practice-mode [aria-pressed=true]{color:#eee;background:#494947}
+.training-dashboard p{margin:9px 0 0;text-align:center;font-size:13px;color:#dfc58b}
+.practice-tools [data-train=stop]{flex:none;min-width:42px;padding:0;color:#ddd}
+.practice-tools>span~button{padding:0 10px}
+.practice-tools>span+button:last-child{min-width:30%}
+#training .initialize{display:block;margin:12px 15px 16px;border-radius:12px;background:#41413e;color:#edd09d}
+.seed-confirm{margin:auto 18px;padding:20px;border-radius:18px;background:#373735;font:15px/1.5 Noto}
+.seed-confirm strong{font-size:18px}
+.seed-confirm button{float:right}
+#training .seed-confirm [data-train=confirm]{background:#dfc58b;color:#242321;border-radius:12px}
+@media(max-height:680px){
+  .training-dashboard{padding:3px 12px}
+  .progress-stats header b{font-size:14px}
+  .progress-grid b{font-size:16px;line-height:20px}
+  .progress-track{margin:6px 0}
+  .progress-grid{margin-bottom:0}
+  .practice-mode button{min-height:30px}
+}

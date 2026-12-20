@@ -41,6 +41,18 @@ test('first-stage markers are immediate, position-shared and stale-safe while de
   h.window.InstinctaZero.onNativeRepertoireRestored();assert.equal(h.last.action,'catalog');
 });
 
+test('an explicit continuation of a course example is not an inferred re-entry',()=>{
+  const h=harness();
+  h.reply(h.last,{results:[result({theory:false,moves:[
+    move('a1a2',{arrival:'theory',own:true}),move('a1a3',{theory:false,own:true,kind:'analysis'}),
+    move('a1a4',{arrival:'transposition',transposition:true,own:true})]})]});
+  assert.equal((h.panel.html().match(/aria-label="Transposition"/g)||[]).length,1);
+  assert.match(h.panel.html(),/Informational/);
+  h.go(['a1a2']);assert.equal(h.marker.kind,'theory');
+  h.reply(h.last,{results:[result({moves:[move('h8h7',{own:false,theory:false,kind:'refutation'})]})]});
+  assert.doesNotMatch(h.panel.html(),/Informational/);
+});
+
 test('opening repertoire requests intersections even for a position cached outside the tab',()=>{
   const h=harness();h.reply(h.last,{results:[result()]});const count=h.requests.length;
   h.showRepertoire();assert.equal(h.requests.length,count+1);assert.equal(h.last.intersections,true);

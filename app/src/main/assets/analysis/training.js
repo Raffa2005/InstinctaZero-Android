@@ -10,7 +10,7 @@ window.createOpeningTrainer=function(api){
   tools.className='practice-tools';
   app.querySelector('.actions').before(tools);
   let books=[],options={},origin=null,card=null,serial=0,drill=false,branch=null,point=null;
-  let graded=false,solved=false,saving=false,failed=false,correct=0,seen=0,firstCorrect=false;
+  let solved=false,saving=false,failed=false,seen=0,lastRating=false;
   let busy='',message='',summary='',draft=null,loaded=false;
   const icon=code=>'<span class="fa" aria-hidden="true">&#x'+code+';</span>';
   const btn=(key,text,extra='')=>'<button data-train="'+key+'" '+extra+'>'+text+'</button>';
@@ -21,9 +21,14 @@ window.createOpeningTrainer=function(api){
     request({action:'training_'+action,...body},data=>{
       if(!origin || serial!==stamp)return;
       if(data.event==='error'){
+        if(action==='options' || action==='stats'){
+          if(!busy && !card){message=action==='options'?'Settings not saved':'Stats unavailable';paint();}
+          return;
+        }
         busy='';
         if(action==='grade'){saving=false;failed=true;}
-        message=action==='grade'?'Review not saved':action==='options'?'Settings not saved':'Could not load training';
+        if(action==='initialize'){importing=false;summary='Check the paired PC and selected account. Reviews unchanged.';refreshStats();}
+        else message=action==='grade'?'Review not saved':'Could not load training';
         paint();return;
       }
       done(data);
@@ -40,7 +45,7 @@ window.createOpeningTrainer=function(api){
       options.ids=valid(options.ids);
       if(!origin.home && active.length)options.ids=active;
       if(!options.ids.length)options.ids=active.length?active:books.map(b=>b.id);
-      loaded=true;message='';paint();api.refresh();
+      loaded=true;message='';refreshStats();paint();api.refresh();
     });
   }
   const matches=g=>g.length===draft.ids.length && g.every(id=>draft.ids.includes(id));
@@ -60,7 +65,8 @@ window.createOpeningTrainer=function(api){
       (groups?'<div class="train-groups">'+groups+'</div>':'')+'<div class="training-books">'+rows+'</div>'+
       (draft.ids.length>=2?btn('save',saved?'Forget this group':'+ Save this group','class="save-group"'):'')+
       '<div class="training-options">'+toggle('alternatives','Include alternatives',!!draft.alternatives)+'</div></div>'+
-      '<footer><p>Drills leave review dates unchanged. Using hints before answering counts as a miss.</p>'+
+      (!card?btn('initialize','Initialize from games','class="initialize" '+(draft.ids.length?'':'disabled')):'')+
+      '<footer><p>Only Again and Good change review dates. Drills are ungraded.</p>'+
       btn('apply',card && changed()?'End session & apply':'Done',draft.ids.length?'':'disabled')+'</footer>';
     picker.hidden=false;app.inert=true;
     picker.querySelector('.training-scroll').scrollTop=topY;
@@ -74,24 +80,50 @@ window.createOpeningTrainer=function(api){
   function dismiss(){
     picker.hidden=true;picker.replaceChildren();app.inert=false;draft=null;
   }
-  function start(mode){
-    drill=mode;correct=seen=0;message=summary='';
-    branch=api.snapshot();
+  let stats=null,stamp=0,timer,scoped=false,importing=false;
+  function refreshStats(){
+    clearTimeout(timer);
+    const id=++stamp;
+    if(!origin || !loaded || !books.length || busy || card)return;
+    const fen=api.atStart()?'':api.fen();
+    stats=null;scoped=!!fen;
+    timer=setTimeout(()=>send('stats',{options,branch:fen},data=>{
+      if(id!==stamp || card)return;
+      stats=data;paint();
+    }),85);
+  }
+  function dashboard(){
+    const n=stats?.positions || 0;
+    const number=x=>x.toLocaleString();
+    const label=card?(scoped?'Branch':'All positions'):scoped?'This branch':'All positions';
+    const mode=card?'':'<div class="practice-mode">'+btn('spaced','Review','aria-pressed="'+!drill+'"')+btn('drill','Drill','aria-pressed="'+drill+'"')+'</div>';
+    const output=stats?'<section class="progress-stats"><header><b>'+label+' · '+number(n)+'</b>'+mode+'</header>'+
+      '<svg class="progress-track" aria-hidden="true"><rect width="100%" height="100%"/><rect class="learning" width="'+100*(stats.known+stats.learning)/(n||1)+'%" height="100%"/><rect class="known" width="'+100*stats.known/(n||1)+'%" height="100%"/></svg>'+
+      '<div class="progress-grid">'+['known','learning','new','due'].map(k=>'<div class="'+k+'"><b>'+number(stats[k])+'</b><span>'+k+'</span></div>').join('')+'</div></section>':mode;
+    const note=summary || (importing?busy:'');
+    const html='<div class="training-dashboard">'+output+(note?'<p role="status">'+safe(note)+'</p>':'')+'</div>';
+    if(api.panel.dataset.progress!==html || !api.panel.querySelector('.training-dashboard')){
+      api.panel.innerHTML=html;api.panel.dataset.progress=html;
+    }
+  }
+  function start(onlyBranch){
+    clearTimeout(timer);stamp++;scoped=onlyBranch;seen=0;message=summary='';
+    branch=api.snapshot();stats=null;
     busy='Preparing…';paint();
-    send('start',{options,drill,branch:api.atStart()?'':api.fen()},next);
+    send('start',{options,drill,branch:scoped?api.fen():''},next);
   }
   function next(data){
-    busy='';
+    busy='';saving=false;
     if(!data.token){
-      summary=seen?correct+' / '+seen+' first try':data.available?'Nothing due':'No matching moves';
-      stop();return;
+      const text=seen?(drill?'Drilled ':'Reviewed ')+seen+' moves':data.available?'Nothing due':'No matching moves';
+      stop();summary=text;paint();return;
     }
-    card=data;graded=solved=saving=failed=false;message='';
+    stats=data.stats;card=data;solved=failed=false;message='';
     point=api.position(card);
-    paint();
+    api.arrows();paint();
   }
   function stop(){
-    ++serial;card=point=null;busy=message='';
+    ++serial;card=point=null;busy=message='';failed=saving=false;
     request({action:'training_stop'},()=>{});
     if(branch)api.resume(branch);
     branch=null;paint();
@@ -105,57 +137,67 @@ window.createOpeningTrainer=function(api){
     const caption='<span>'+label+'</span>'+(!books.length?'':icon('f107'));
     if(caption!==lastTitle)title.innerHTML=lastTitle=caption;
     const at=api.current()===point;
-    const status=busy || message || summary;
+    const status=busy || message || (summary.startsWith('Check')?'Check paired PC':
+      summary.startsWith('No matching games')?'No matches':summary.includes('initialized')?'Reviews initialized':summary);
     let controls;
-    if(busy)controls='<span role="status">'+busy+'</span>';
+    const stopButton=btn('stop',icon('f04d'),'aria-label="Stop training" '+(saving?'disabled':''));
+    if(busy)controls=(branch?stopButton:'')+'<span role="status">'+busy+'</span>';
     else if(!loaded)controls=message?btn('reload','Retry'):'';
     else if(!books.length)controls=btn('library','Add a repertoire');
-    else if(!card)controls=btn('drill',api.atStart()?'Drill all':'Drill branch')+btn('review',api.atStart()?'Spaced review':'Train branch');
-    else {
-      const feedback=failed?'Review not saved':message || (card.role==='alternative'?'Find the alternative':card.fen.split(' ')[1]==='b'?'Black to move':'White to move');
-      controls='<span role="status">'+safe(feedback)+'</span>'+(failed?btn('retry','Retry save'):
-        solved?btn('next',saving?'Saving…':card.index+1===card.total?'Finish':'Next',saving?'disabled':''):
-        (at?'':btn('return',graded?'Try again':'Return'))+btn('reveal','Show move'));
+    else if(!card){
+      const label=drill?'Drill':'Train';
+      controls=btn('all-start',label+' all')+(api.atStart()?'':btn('branch',label+' branch'));
+    }else{
+      const feedback=failed?'Not saved':message || (card.new?'New move':card.role==='alternative'?'Alternative':card.fen.split(' ')[1]==='w'?'White to move':'Black to move');
+      controls=stopButton+'<span role="status">'+safe(feedback)+'</span>'+(failed?btn('retry','Retry save'):
+        solved?(drill?btn('next',card.index+1===card.total?'Finish':'Next'):btn('again','Again')+btn('good','Good')):
+        (at?'':btn('return','Retry'))+btn('reveal','Show move'));
     }
     if(controls!==lastTools)tools.innerHTML=lastTools=controls;
     const count=card?(drill?'Drill':'Review')+' · '+(card.total-card.index-Number(solved))+' left':status || 'Training';
     api.caption(count);
+    if(api.showStats())dashboard();
+  }
+  function advance(){
+    seen++;busy='Loading…';paint();
+    send('next',{token:card.token},next);
   }
   function grade(ok){
-    if(graded && !failed)return;
-    if(!graded){firstCorrect=ok;graded=true;seen++;if(ok)correct++;}
-    if(drill)return;
-    saving=true;failed=false;
-    send('grade',{token:card.token,correct:ok},()=>{saving=false;paint();});
+    // No implicit grade: exploring, revealing and playing are not ratings.
+    lastRating=ok;saving=true;failed=false;busy='Saving…';paint();
+    send('grade',{token:card.token,correct:ok},()=>{saving=false;advance();});
   }
-  // Score only a direct attempt at the prompt. After an error keep the
-  // actual move on the board so the player can analyse why it fails.
   function attempt(uci){
     if(!card || solved || api.current()!==point || failed || busy || draft)return;
-    if(uci===card.answer){
-      solved=true;grade(!graded);
-      message='✓ '+card.san;return true;
-    }else if(card.others.includes(uci))message='Also in book';
-    else {grade(false);message='Not in line';}
-  }
-  function hint(){
-    if(card && !graded && !solved){grade(false);message='Hint used';paint();}
+    if(uci===card.answer){solved=true;message='✓ '+card.san;return true;}
+    message=card.others.includes(uci)?'Also in book':'Not in line';
   }
   function retry(){
     if(!api.returnTo(point))point=api.position(card);
-    message='';paint();
+    message='';api.arrows();paint();
+  }
+  function initialize(){
+    options=draft;dismiss();message=summary='';stamp++;clearTimeout(timer);
+    importing=true;busy='Checking games…';api.stats();paint();
+    send('options',{options},()=>{});
+    send('initialize',{options},data=>{
+      importing=false;busy='';
+      summary=data.matched?data.matched+' moves initialized from '+data.games.toLocaleString()+' games':'No matching games. Reviews unchanged.';
+      refreshStats();paint();
+    });
   }
   function close(home=false,library=false){
     const wasHome=origin.home;
-    serial++;origin=null;card=branch=point=null;dismiss();
-    request({action:'training_stop'},()=>{});
+    clearTimeout(timer);serial++;origin=null;card=branch=point=null;dismiss();
+    request({action:'training_close'},()=>{});
     app.classList.remove('practising');
     api.restore(home || wasHome,library);
   }
   function back(){
     if(!origin)return false;
     if(draft)dismiss();
-    else if(api.tab()!=='moves')api.notation();
+    else if(api.tab()!=='progress')api.stats();
+    else if(importing)close();
     else if(failed || saving)paint();
     else if(card || busy)stop();
     else close();
@@ -166,22 +208,26 @@ window.createOpeningTrainer=function(api){
     const key=button.dataset.train;
     if(key==='reload')return catalogue();
     if(key==='library')return close(false,true);
-    if(key==='review' || key==='drill')return start(key==='drill');
-    if(key==='retry'){message='';grade(firstCorrect);paint();return;}
+    if(key==='drill' || key==='spaced'){drill=key==='drill';paint();return;}
+    if(key==='all-start' || key==='branch')return start(key==='branch');
+    if(key==='stop')return stop();
+    if(key==='retry')return grade(lastRating);
     if(key==='return')return retry();
-    if(key==='reveal'){
-      grade(false);retry();api.play(card.answer);paint();return;
+    if(key==='reveal'){retry();api.play(card.answer);paint();return;}
+    if(key==='next')return advance();
+    if(key==='again' || key==='good')return grade(key==='good');
+    if(key==='initialize'){
+      picker.innerHTML='<div class="seed-confirm"><strong>Initialize from games?</strong><p>Replace reviews in '+draft.ids.length+' selected repertoire'+(draft.ids.length===1?'':'s')+' using your current account’s completed games on the PC. Unplayed moves will be new.</p>'+btn('cancel','Cancel')+btn('confirm','Initialize')+'</div>';
+      return;
     }
-    if(key==='next'){
-      busy='Loading…';paint();
-      return send('next',{token:card.token},next);
-    }
+    if(key==='cancel')return selection();
+    if(key==='confirm')return initialize();
     if(key==='back')return dismiss();
     if(key==='apply'){
       const change=changed();
       options=draft;dismiss();
       if(change && card)stop();
-      summary='';paint();api.refresh();
+      summary='';refreshStats();paint();api.refresh();
       send('options',{options},()=>{});return;
     }
     if(key==='all')draft.ids=draft.ids.length===books.length?[]:books.map(b=>b.id);
@@ -194,14 +240,16 @@ window.createOpeningTrainer=function(api){
     if(key==='alternatives')draft.alternatives=!draft.alternatives;
     selection();
   }
+  api.panel.addEventListener('click',action);
   picker.onclick=tools.onclick=action;title.onclick=choose;
   return {open(info){
-    serial++;origin=info;books=[];options={};loaded=failed=saving=false;
+    serial++;origin=info;books=[];options={};stats=null;loaded=failed=saving=drill=importing=false;
     message=summary=busy='';app.classList.add('practising');
     paint();catalogue();
-  },back,close,attempt,paint,hint,choose,
-    moved(){summary='';paint();},
-    get hints(){return !draft && api.tab()==='engine';},
+  },back,close,attempt,paint,choose,dashboard,
+    moved(){summary='';refreshStats();paint();},
+    get arrow(){return card?.new && !solved && api.current()===point?card.answer:null;},
+    get showEngine(){return !draft && api.tab()==='engine';},
     get ids(){return card?[card.rep]:options.ids || [];},
     get question(){return !!card && !solved;}};
 };

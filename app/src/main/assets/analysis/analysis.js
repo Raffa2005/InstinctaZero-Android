@@ -78,7 +78,7 @@
     displayedRoots = [];
   }
   function startPhoneFish(immediate=false) {
-    if(trainingOrigin && !practice.hints)return;
+    if(trainingOrigin && !practice.showEngine)return;
     if (fish.local !== 'off' && analysisActive && !document.hidden && !gameLoading && !editingPosition())
       localFish.search(fish.local,chess.fen(),studyContext.initialFen,history(),settings.sfLines,settings.sfDepth,immediate);
   }
@@ -335,7 +335,7 @@
     engine.attempts++;scheduleAnalysis(true);
   }
   function scheduleAnalysis(retry=false,immediate=false) {
-    if(trainingOrigin && !practice.hints)return;
+    if(trainingOrigin && !practice.showEngine)return;
     if(gameLoading || editingPosition() || (repertoirePanel && repertoirePanel.isLibrary()) || document.getElementById?.("app")?.inert)return;
     if(!analysisActive){resetTransport();return;}
     if (!retry) startPhoneFish(immediate);
@@ -792,6 +792,7 @@
       return;
     }
     switch(tab){
+      case 'progress': practice.dashboard();break;
       case 'moves': {
         const rebuild=renderedTreeRevision!==treeRevision || !panel.querySelector('.moves');
         if(rebuild){
@@ -931,7 +932,10 @@
     const useFish = !(settings.enabled && lines.length);
     if(useFish) lines = (fish.server && fish.pcLines.length) ? fish.pcLines : fish.phoneLines;
     const defs = arrows.querySelector('defs').outerHTML;
-    if ((trainingOrigin ? !practice.hints : !settings.showArrows) || !lines.length) { arrows.innerHTML = defs; return; }
+    if(trainingOrigin && practice.arrow && !practice.showEngine){
+      arrows.innerHTML=defs+arrowLine(practice.arrow,'blue',11,14);return;
+    }
+    if ((trainingOrigin ? !practice.showEngine : !settings.showArrows) || !lines.length) { arrows.innerHTML = defs; return; }
     const best = lines[0], bestMove = best && best.pv && best.pv[0];
     if (!/^[a-h][1-8][a-h][1-8]/.test(bestMove || '')) { arrows.innerHTML = defs; return; }
     const moveStats = Array.isArray((engine.stats || {}).move_stats) ? engine.stats.move_stats : [];
@@ -1306,7 +1310,7 @@
     } if (tab === 'repertoire' && repertoirePanel && repertoirePanel.back()) return true; if(sampleOrigin){returnSample();return true;} return library.back(); };
 
   function switchPanel(next){
-    const order=['info','moves','engine','book','repertoire'];
+    const order=['progress','info','moves','engine','book','repertoire'];
     const direction=Math.sign(order.indexOf(next)-order.indexOf(tab));
     if(panelView)window.enterView(panel,0,-8,155);
     else if(direction)window.enterView(panel,14*direction,0,175);
@@ -1320,11 +1324,10 @@
     gestures.cancel();
     if(trainingOrigin){
       if(next==='info'){practice.choose();return;}
-      if(next==='repertoire' || next==='book' || next==='engine')practice.hint();
       if(tab==='engine' && next!==tab){resetTransport();clearEngine('idle');}
       if(next!=='repertoire')repertoireMarker.hidden=true;
     }
-    if (gameLoading) { if(['info','moves','engine','book','repertoire'].includes(next))gameLoading.tab = next;return; }  if (repertoirePanel && repertoirePanel.isLibrary() && next !== 'repertoire') repertoirePanel.back(); if (!['info','moves','engine','book','repertoire'].includes(next)) return; if (tab === 'book' && next !== 'book') cancelBookRequest(); const refreshBook = panelView === 'bookSettings' && bookSettingsDirty; switchPanel(next); panelView = null; variationTarget = null; tab = next; if(trainingOrigin && tab==='engine')scheduleAnalysis(false,true); document.querySelectorAll('.tabs [data-tab]').forEach(item => item.classList.toggle('selected', item.dataset.tab === tab)); renderPanel(); scheduleStudySave(); if (tab === 'repertoire' && repertoirePanel) repertoirePanel.refresh(); if (tab === 'book' || refreshBook) { bookSettingsDirty = false; if (tab === 'book') requestBook(); } }
+    if (gameLoading) { if(['info','moves','engine','book','repertoire'].includes(next))gameLoading.tab = next;return; }  if (repertoirePanel && repertoirePanel.isLibrary() && next !== 'repertoire') repertoirePanel.back(); if (!(trainingOrigin && next==='progress') && !['info','moves','engine','book','repertoire'].includes(next)) return; if (tab === 'book' && next !== 'book') cancelBookRequest(); const refreshBook = panelView === 'bookSettings' && bookSettingsDirty; switchPanel(next); panelView = null; variationTarget = null; tab = next; if(trainingOrigin)renderArrows(engine.lines); if(trainingOrigin && tab==='engine')scheduleAnalysis(false,true); document.querySelectorAll('.tabs [data-tab]').forEach(item => item.classList.toggle('selected', item.dataset.tab === tab)); renderPanel(); scheduleStudySave(); if (tab === 'repertoire' && repertoirePanel) repertoirePanel.refresh(); if (tab === 'book' || refreshBook) { bookSettingsDirty = false; if (tab === 'book') requestBook(); } }
   function stopActiveNavigation() { if (activeNavigationStop) activeNavigationStop(); }
   function bindRepeatingNavigation(button, target) { let delay = null, repeat = null, active = false; const stop = () => { active = false; if (delay !== null) clearTimeout(delay); if (repeat !== null) clearInterval(repeat); delay = repeat = null; if (activeNavigationStop === stop) activeNavigationStop = null; button.blur(); }; const go = () => { const next = target(); if (!next) { stop(); return false; } restore(next); button.blur(); return true; }; button.onpointerdown = event => { if (button.disabled) return; event.preventDefault(); stopActiveNavigation(); activeNavigationStop = stop; active = true; if (button.setPointerCapture) { try { button.setPointerCapture(event.pointerId); } catch (_) {} } if (!go()) return; delay = setTimeout(() => { if (active) repeat = setInterval(go, 60); }, 150); }; button.onpointerup = button.onpointercancel = button.onlostpointercapture = stop; button.onclick = event => event.preventDefault(); }
   document.querySelectorAll('.tabs [data-tab]').forEach(button=>{
@@ -1411,7 +1414,7 @@
     const fen=initialFen.split(' ').length===4?initialFen+' 0 1':initialFen;
     const base={id:0,fen,san:null,move:null,number:1,color:'w',parent:null,children:[]};
     const tree={cursor:base,root:base,nodeIndex:new Map([[0,base]]),nodeId:0,dirtyBranches:new Map(),
-      studyContext:{initialFen:fen},tab:'moves',pasteOffer:null,black,fen};
+      studyContext:{initialFen:fen},tab:'progress',pasteOffer:null,black,fen};
     const board=new Chess(fen);
     for(const u of moves){
       const number=board.moveNumber();
@@ -1450,13 +1453,13 @@
     onPositionChanged();renderPanel();
   }
   function resumeTraining(tree){
-    mountTree({...tree,tab:'moves'});onPositionChanged();renderPanel();
+    mountTree({...tree,tab:'progress'});onPositionChanged();renderPanel();
   }
   practice=window.createOpeningTrainer({
     safe,request:repertoirePanel.request,archived:repertoirePanel.archived,
     privateText:privacy.text,play:playUci,current:()=>cursor,tab:()=>tab,
     snapshot,atStart:()=>cursor===root && root.fen===START_FEN,fen:()=>repertoireContext().fen,
-    notation:()=>setTab('moves'),refresh:()=>{if(tab==='repertoire')repertoirePanel.refresh();},resume:resumeTraining,
+    stats:()=>setTab('progress'),panel,showStats:()=>tab==='progress' && !panelView,arrows:()=>renderArrows(engine.lines),refresh:()=>{if(tab==='repertoire')repertoirePanel.refresh();},resume:resumeTraining,
     caption(text){
       if(tab!=='engine'){sfScore.hidden=true;title.hidden=false;title.textContent=text;}
     },
@@ -1469,7 +1472,7 @@
     },
     returnTo(node){
       if(nodeIndex.get(node.id)!==node)return false;
-      setTab('moves');restore(node);return true;
+      setTab('progress');restore(node);return true;
     },
     restore(home,books){
       const saved=trainingOrigin;mountTree(saved);trainingOrigin=null;

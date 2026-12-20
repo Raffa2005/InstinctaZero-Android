@@ -1289,6 +1289,7 @@ internal object AnalysisWebPolicy {
             "/api/mobile/v1/account/select",
             "/api/mobile/v1/sync",
             "/api/mobile/v1/study/analysis/stream",
+            "/api/mobile/v1/training/history",
             "/api/mobile/v1/study/explorer",
             "/api/mobile/v1/repertoires",
             "/api/mobile/v1/repertoires/index",
@@ -1437,6 +1438,32 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
             activity.runOnUiThread { done(result) }
         }
     }
+    private val trainingCall=java.util.concurrent.atomic.AtomicReference<Call?>()
+    private fun initializeReviews(id:String,q:JSONObject) {
+        val account=owner
+        require(account.isNotBlank())
+        val seed=trainer.prepareSeed(q)
+        val payload=seed.request(account)
+        val call=requireNotNull(authorizedPost("training/history",payload))
+        check(trainingCall.compareAndSet(null,call))
+        executor.execute {
+            val history=runCatching {
+                call.execute().use { response ->
+                    check(response.isSuccessful)
+                    JSONObject(response.body.boundedString(10*1024*1024))
+                }
+            }
+            if(!bridgeClosed)repertoireExecutor.execute applyHistory@{
+                if(!trainingCall.compareAndSet(call,null))return@applyHistory
+                val result=runCatching {
+                    check(!bridgeClosed && account==owner && !call.isCanceled())
+                    trainer.initialize(seed,history.getOrThrow()).toString()
+                }.getOrElse { errorPayload("Could not initialize reviews. Check the paired PC.") }
+                emit("onNativeRepertoire",id,result)
+            }
+        }
+    }
+
     @JavascriptInterface fun requestRepertoire(requestJson: String): String = newRequestId().also { id ->
         val lookup = requestJson.length <= 128 * 1024 && runCatching { JSONObject(requestJson).optString("action") in setOf("lookup","routes") }.getOrDefault(false)
         val read = if (lookup) repertoireReads.begin() else null
@@ -1447,7 +1474,9 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
                 val request = JSONObject(requestJson)
                 val result = when (request.optString("action")) {
                     "catalog" -> repertoireStore.catalog()
-                    "training_catalog","training_options","training_start","training_next","training_grade","training_stop" -> trainer.handle(request)
+                    "training_initialize" -> {initializeReviews(id,request);return@execute}
+                    "training_close" -> {trainingCall.getAndSet(null)?.cancel();trainer.handle(request)}
+                    "training_catalog","training_options","training_start","training_stats","training_next","training_grade","training_stop" -> trainer.handle(request)
                     "edit" -> { repertoireStore.edit(request); repertoireBackups.edited();JSONObject().put("saved", true).put("undo", repertoireStore.undoInfo() ?: JSONObject.NULL) }
                     "undo" -> { repertoireStore.undo(request.getString("token")); repertoireBackups.edited();JSONObject().put("saved", true).put("undo", JSONObject.NULL) }
                     "routes" -> repertoireStore.routes(request,read)
@@ -1866,7 +1895,7 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
     }
 
     fun close() {
-        bridgeClosed=true;backupCall.getAndSet(null)?.cancel()
+        bridgeClosed=true;backupCall.getAndSet(null)?.cancel();trainingCall.getAndSet(null)?.cancel()
         cancelAll("destroyed")
         repertoireBackups.close()
         downloadHttp.dispatcher.cancelAll()
