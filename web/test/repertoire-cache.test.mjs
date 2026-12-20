@@ -30,6 +30,22 @@ function harness() {
 const result = (extra={})=>({id:'r',name:'Test',side:'white',theory:true,comments:[],moves:[],...extra});
 const move = (uci,extra={})=>({uci,san:uci,theory:true,deviation:0,comments:['Already known comment'],end_of_line:true,...extra});
 
+test('a lesson shows only the current position, even while the reply is cached',()=>{
+  const h=harness();
+  const notes=()=>Array.from(h.panel.lessonNotes().notes,n=>n.text);
+  const queen=move('d8d7',{comments:['After Qd7']});
+  h.reply(h.last,{results:[result({comments:['Before Qd7'],moves:[queen]})]});
+  assert.deepEqual(notes(),['Before Qd7']);
+  assert.deepEqual([...h.panel.lessonNotes().hints],['Before Qd7']);
+  h.go(['d8d7']);
+  assert.deepEqual(notes(),['After Qd7']);
+  h.go([]);
+  assert.deepEqual(notes(),['Before Qd7']);
+  h.go(['e2e4']);
+  h.reply(h.last,{results:[result({moves:[queen]})]});
+  assert.deepEqual(notes(),[]);
+});
+
 test('first-stage markers are immediate, position-shared and stale-safe while departure context is not shared',()=>{
   const h=harness();h.reply(h.last,{results:[result()]});h.go(['e2e4']);const obsolete=h.last;h.go(['d2d4']);const current=h.last;
   h.window.InstinctaZero.onNativeRepertoireMarker(obsolete.requestId,{results:[result({fen:obsolete.fen})]});assert.equal(h.marker.kind,'');

@@ -118,8 +118,7 @@ window.createOpeningTrainer=function(api){
       '<svg class="progress-track" aria-hidden="true"><rect width="100%" height="100%"/><rect class="learning" width="'+100*(stats.known+stats.learning)/(n||1)+'%" height="100%"/><rect class="known" width="'+100*stats.known/(n||1)+'%" height="100%"/></svg>'+
       '<div class="progress-grid">'+['known','learning','new','due'].map(k=>'<div class="'+k+'"><b>'+number(stats[k])+'</b><span>'+k+'</span></div>').join('')+'</div></section>':mode;
     const note=summary || (importing?busy:'');
-    const uci=studyNote();
-    const comments=uci?api.lessonNotes(uci).notes.map(n=>
+    const comments=studyNote()?api.lessonNotes().notes.map(n=>
       '<p class="lesson-note">'+safe(api.privateText(n.text))+'</p>').join(''):'';
     const actions=exploring()?api.studyActions():'';
     const html='<div class="training-dashboard">'+comments+actions+output+
@@ -202,7 +201,7 @@ window.createOpeningTrainer=function(api){
       const prompt=away && !failed ? btn('resume',icon('f0e2')+' Back to training') :
         '<span role="status">'+safe(feedback)+'</span>';
       const manual=revealed || (solved && !autoPending);
-      const study=studyNote() && api.tab()!=='repertoire' && !autoPending ? btn('study',icon('f075')+' Study') : '';
+      const study=!away && studyNote() && api.tab()!=='repertoire' && !autoPending ? btn('study',icon('f075')+' Study') : '';
       controls=stopButton+prompt+(failed?btn('save-review','Save review'):study+(
         manual?btn('next','Next',saving?'disabled':''):''));
     }
@@ -250,9 +249,7 @@ window.createOpeningTrainer=function(api){
     });
   }
   function studyNote(){
-    if(!card || !lesson || revealed)return null;
-    if(solved)return api.current()===answerNode?'current':null;
-    return api.current()===point?lesson.uci:null;
+    return !!(card && point && lesson && !revealed && !busy);
   }
   function miss(){
     // Only unaided recall reaches this path, never a guided introduction.

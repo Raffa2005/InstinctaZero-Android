@@ -244,20 +244,16 @@
     function commentsHtml(comments) {
       return comments.map(note => '<div class="rep-note"><small>' + escape([note.role,...note.sources].filter(Boolean).join(' · ')) + '</small><p>' + escape(note.text) + '</p></div>').join('');
     }
-    // Only the taught move, never sibling answers. Prefer its own notes,
-    // falling back to transposed position notes and then the current position.
+    // The blue teaching arrow points ahead; commentary follows the board.
+    // A cached child becomes eligible only once its position is on screen.
     let lessonCache;
-    function lessonNotes(uci){
+    function lessonNotes(){
       const fen=api.context().fen;
-      if(lessonCache?.data===results && lessonCache.uci===uci && lessonCache.fen===fen)return lessonCache;
+      if(lessonCache?.data===results && lessonCache.fen===fen)return lessonCache;
       const current=visible().filter(rep=>rep.fen===fen).map(rep=>({rep,move:rep}));
-      const moves=current.flatMap(({rep})=>(rep.moves || []).filter(m=>m.uci===uci)
-        .map(move=>({rep,move:move.position && !move.comments?.length ?
-          {...move,comments:move.position.comments}:move})));
-      const notes=commentList(moves);
-      const hints=[...current,...moves].flatMap(({move})=>[
+      const hints=current.flatMap(({move})=>[
         ...(move.comments || []),...(move.starting_comments || []),...(move.source_comments || [])]);
-      return lessonCache={data:results,uci,fen,hints,notes:notes.length?notes:commentList(current)};
+      return lessonCache={data:results,fen,hints,notes:commentList(current)};
     }
     function commentActions(entries) {
       return '<div class="rep-comment-actions">' + entries.map(({rep,move}) => '<button class="rep-button" data-rep-note-edit="' + escape(rep.id + ':' + (move.uci || 'current')) + '"><span class="fa" aria-hidden="true">&#xf040;</span> Edit comment' + (entries.length > 1 ? ' · ' + escape(rep.name) : '') + '</button>').join('') + '</div>';
@@ -380,10 +376,7 @@
       if (ended.length) content += '<div class="rep-end" role="status"><span class="fa" aria-hidden="true">&#xf11e;</span><span>End of line' + (ended.length < visible().length ? '<small>' + escape(ended.map(rep => rep.name).join(' · ')) + '</small>' : '') + '</span></div>';
       const currentComments = commentList(visible().map(rep => ({rep,move:rep})));
       const moves = rows();
-      // Wait for this position's full lookup, not a projected child with no move notes yet.
-      if(studyNote && results.length && !results.some(rep=>rep.pending)){
-        expanded=moves.some(row=>row.uci===studyNote && row.comments.length)?studyNote:currentComments.length?'current':'';
-      }
+      if(studyNote)expanded=currentComments.length?'current':'';
       if (currentComments.length) content += '<button class="rep-current-note" data-rep-comment="current" aria-expanded="' + (expanded === 'current') + '" aria-label="' + (api.hasMoves() ? 'Comment on played move' : 'Comment on position') + '"><span class="fa" aria-hidden="true">&#xf075;</span><span>' + escape(currentComments[0].text) + '</span><span aria-hidden="true">' + (expanded === 'current' ? '−' : '+') + '</span></button>' + (expanded === 'current' ? '<div class="rep-comments">' + commentsHtml(currentComments) + commentActions(visible().filter(rep => rep.known || rep.theory).map(rep => ({rep,move:rep}))) + '</div>' : '');
       if(visible().some(rep=>(rep.moves || []).some(move=>move.recommendation==='unassigned')))content+='<p class="rep-hint">No main recommendation selected.</p>';
       for (const row of moves) {

@@ -544,7 +544,7 @@
     if(!showBoardNotes()){if(hintLayer.firstChild)hintLayer.replaceChildren();return;}
     const notes=chapterNotes();
     const lesson=trainingOrigin && tab==='progress' && practice.studyNote();
-    const hints=lesson?repertoirePanel.lessonNotes(lesson).hints:repertoirePanel?.hints?.();
+    const hints=lesson?repertoirePanel.lessonNotes().hints:repertoirePanel?.hints?.();
     window.pgnHints.draw(hintLayer,notes.concat(hints || []),squarePoint);
   }
   function resultPercentages(result) { const games = finiteMetric(result.games) || (finiteMetric(result.white) || 0) + (finiteMetric(result.draws) || 0) + (finiteMetric(result.black) || 0); const requested = [finiteMetric(result.white_pct), finiteMetric(result.draw_pct), finiteMetric(result.black_pct)]; const counts = [finiteMetric(result.white) || 0, finiteMetric(result.draws) || 0, finiteMetric(result.black) || 0]; const values = requested.every(value => value !== null) ? requested : counts.map(value => games > 0 ? 100 * value / games : 0); const total = values.reduce((sum, value) => sum + Math.max(0, value), 0); return total > 0 ? values.map(value => Math.max(0, value) * 100 / total) : [0, 0, 0]; }
@@ -1499,7 +1499,7 @@
     privateText:privacy.text,current:()=>cursor,uci:moveUci,tab:()=>tab,
     atStart:()=>cursor===root && root.fen===START_FEN,fen:()=>repertoireContext().fen,
     study:()=>setTab('repertoire'),
-    lessonNotes:uci=>repertoirePanel.lessonNotes(uci),
+    lessonNotes:repertoirePanel.lessonNotes,
     studyActions:()=>privacy.html(repertoirePanel.studyActions()),
     bindActions:()=>repertoirePanel.bind(panel),
     stats:()=>setTab('progress'),panel,showStats:()=>tab==='progress' && !panelView,arrows:()=>renderArrows(engine.lines),refresh:refreshBoardNotes,
