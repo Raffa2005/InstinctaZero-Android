@@ -27,9 +27,10 @@
       return '';
     });
   }
-  function parseHints(value,collect){
-    return withoutEval(value)
-      .replace(/\[(?:(?:%cal|%csl)\s+)?([GRBYO][a-h][1-8](?:-?[a-h][1-8])?(?:\s*,\s*[GRBYO][a-h][1-8](?:-?[a-h][1-8])?)*)\]/g,(_,items)=>{
+  function parseHints(value,collect,tags){
+    return withoutEval(value,tags)
+      .replace(/\[(?:(?:%cal|%csl)\s+)?([GRBYO][a-h][1-8](?:-?[a-h][1-8])?(?:\s*,\s*[GRBYO][a-h][1-8](?:-?[a-h][1-8])?)*)\]/g,(tag,items)=>{
+      tags?.push(tag);
       if(collect)for(const item of items.split(/\s*,\s*/))collect.add(item.replace('-',''));
       return '';
     }).trim();

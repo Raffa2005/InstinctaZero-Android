@@ -407,6 +407,12 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
                 val identity = identity(db, rep); repertoireName = identity.first
                 val local = overrides(rep); edits.put(rep, local)
                 val book = RepertoireIndexedBook(db,rep)
+                fun append(additions:List<RepertoirePositionBook.Addition>) {
+                    for (addition in additions) {
+                        local.put(RepertoirePositionBook.edgeKey(addition.before,addition.uci),JSONObject().put("added",true).put("scope","position")
+                            .put("kind","repertoire").put("anchored",addition.anchored).put("before",addition.before).put("fen",addition.fen).put("uci",addition.uci).put("san",addition.san))
+                    }
+                }
                 if(kind in listOf("comment","reset_comment")) {
                     val fen = position(request.getString("fen"))
                     require(fen.length<=100 && book.status(fen).getBoolean("known")) { "Add the line before commenting on it." }
@@ -423,16 +429,21 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
                     val additions = book.additions(positionHistory(request,moves),moves,entries)
                     require(additions!=null) { "Restore any deliberately deleted or excluded move on this route before extending it, or start from a recorded repertoire position." }
                     require(additions.isNotEmpty()) { "This line is already in the repertoire." }
-                    for (addition in additions) {
-                        local.put(RepertoirePositionBook.edgeKey(addition.before,addition.uci),JSONObject().put("added",true).put("scope","position")
-                            .put("kind","repertoire").put("anchored",addition.anchored).put("before",addition.before).put("fen",addition.fen).put("uci",addition.uci).put("san",addition.san))
-                    }
+                    append(additions)
                 } else {
                     // The adjustment menu describes an outgoing move from request.fen, even
                     // when that move was discovered through a different source move order.
                     val beforeFen = position(request.getString("fen")); val uci = moves.last()
                     val key = RepertoirePositionBook.edgeKey(beforeFen,uci)
-                    val edge = book.edges(beforeFen).find { it.uci==uci }
+                    val siblings=book.edges(beforeFen)
+                    val recorded=siblings.find { it.uci==uci }
+                    val recommendation=kind=="main" || kind=="alternative"
+                    // Adopting a move from a different selected course is explicit.
+                    // Validate the legal move locally; never trust a projected target.
+                    val edge=recorded ?: if(recommendation && request.optBoolean("adopt")){
+                        val target=RepertoireLegalMoves.from(beforeFen).first { it.uci==uci }
+                        RepertoirePositionBook.Edge(uci,RepertoireLegalMoves.san(beforeFen,uci),target.fen,beforeFen,false,false,"repertoire","",false)
+                    }else null
                     if(kind=="delete" || kind=="restore_move") {
                         require(edge!=null) { "Choose a recorded repertoire move." }
                         val value=local.optJSONObject(key) ?: JSONObject().put("scope","position").put("kind","repertoire")
@@ -441,7 +452,7 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
                         local.put(key,value)
                     } else if (kind=="clear_label") {
                         val value=local.getJSONObject(key)
-                        if(value.optBoolean("added"))value.put("kind","repertoire") else local.remove(key)
+                        if(value.optBoolean("added") && !value.optBoolean("promoted"))value.put("kind","repertoire") else local.remove(key)
                     } else if (kind=="reset") {
                         val keys=edge?.let(book::occurrenceKeys).orEmpty()
                         removedAddition = local.optJSONObject(key)?.optBoolean("added") == true || keys.any { it.second }
@@ -449,12 +460,31 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
                         keys.forEach { (path,_)->if(local.optJSONObject(path)?.optString("scope")!="position")local.remove(path) }
                     } else {
                         require(edge!=null) { "Add this move before adjusting it" }
-                        if (kind == "alternative" || kind=="main") {
+                        if (recommendation) {
                             require(beforeFen.split(' ')[1] == if(identity.second=="white")"w" else "b") { "Only your repertoire colour introduces alternatives" }
-                            require(edge.active) { "Only active theory can be an alternative" }
                             require(!book.deleted(edge)) { "Restore the deleted move first." }
-                            if(kind=="alternative")require(book.edges(beforeFen).any { it.uci!=uci && book.recommendation(it,identity.second)=="main" }) { "Choose another main recommendation first." }
-                            if(kind=="main")book.edges(beforeFen).filter { it.uci!=uci }.forEach {
+                            if(kind=="alternative"){
+                                val others=siblings.filter { it.uci!=uci && it.active && !book.deleted(it) }
+                                require(others.any { book.recommendation(it,identity.second)=="main" } ||
+                                    (others.size==1 && book.recommendation(edge,identity.second)=="unassigned" && !others.single().optional && !others.single().reentry)) {
+                                    "Choose another main recommendation first."
+                                }
+                            }
+                            if(!edge.active || edge.reentry){
+                                // Explicitly choosing a source illustration or legal re-entry
+                                // authors only that move, not the rest of the source tail.
+                                val history=moves.dropLast(1)
+                                val positions=positionHistory(request,history)
+                                val entries=request.optJSONArray("entries") ?: JSONArray()
+                                val prefix=if(positions.lastOrNull()==beforeFen)positions else listOf(beforeFen)
+                                val notes=if(prefix.size==1)JSONArray() else JSONArray(entries.toString())
+                                notes.put(JSONObject().put("san",edge.san))
+                                val added=book.additions(prefix+edge.fen,if(prefix.size==1)listOf(uci) else moves,notes,prefix.indexOfLast(book::active))
+                                require(added!=null && added.any { it.before==beforeFen && it.uci==uci }) { "Restore the excluded route before choosing this move." }
+                                append(added)
+                                if(recorded!=null)local.getJSONObject(key).put("promoted",true)
+                            }
+                            if(kind=="main")siblings.filter { it.uci!=uci }.forEach {
                                 local.optJSONObject(RepertoirePositionBook.edgeKey(beforeFen,it.uci))?.takeIf { it.optString("kind")=="main" }?.put("kind","alternative")
                             }
                         }

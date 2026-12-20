@@ -33,7 +33,7 @@
 #training button:active,.practice-tools button:active{background:#345751;color:white}
 .practice-name,.practice-tools,
 #app.practising [data-study-title],#app.practising #chapter-nav,
-.practising [data-tab=info],.practising [data-action=menu],.practising .rep-adjust{display:none}
+.practising [data-tab=info],.practising [data-action=menu]{display:none}
 .practising .game-title{flex:1}
 .practising .practice-name{display:flex;align-items:center;gap:10px;max-width:100%;height:46px;color:#eee;background:transparent;font:16px Noto;border:none;padding:0 10px 0 0}
 .practice-name span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -58,8 +58,8 @@
 #app.practising :is(.top,.actions,.tabs,.tab-title,.tabs button){background:#172225}
 #app.practising .tabs button.selected{border-bottom-color:#9bdbca}
 #app.practising :is(.analysis,#panel){background:#263639}
-.practising .rep-lines [data-rep-train]{width:100%;font-size:14px;min-height:44px;background:#34494b}
-.practising .rep-lines [data-rep-train].on i{background:#529a89}
+.practising [data-rep-train].on i{background:#529a89}
+.practising .rep-move .rep-adjust{color:#abd2c8}
 .training-playing :is(.board-wrap,.actions,.tabs,.analysis){pointer-events:none}
 .practising .tabs button[data-tab]{flex-basis:34px}
 .practising .tabs .tab-title{padding-left:9px;font-size:13px}

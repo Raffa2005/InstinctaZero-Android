@@ -1424,8 +1424,7 @@
     trainingIds:()=>trainingOrigin?practice.ids:null,
     trainingEnd:()=>trainingOrigin && practice.atEnd,
     studyNote:()=>trainingOrigin && tab==='repertoire'?practice.studyNote():null,
-    trainingChanged:()=>{if(trainingOrigin)practice.changed();},
-    trainingEdited:()=>{if(trainingOrigin)practice.edited();},
+    trainingEdited:kind=>{if(trainingOrigin)practice.edited(kind);},
     key:() => studyContext.gameId || studyContext.course?.rep || (studyContext.repertoireId && 'board:'+studyContext.repertoireId),
     course:()=>{const id=studyContext.course?.rep || studyContext.repertoireId;return id?[id]:null;},
     status:heading,
@@ -1437,7 +1436,7 @@
       if(tab==='repertoire' || panelView==='repertoireSettings')renderPanel();
       else {heading();if(!gameLoading)drawAnnotations();}
     }, play:playUci, tab:() => setTab('repertoire'), marker:showRepertoireMarker,
-    settings:() => openPanelView('repertoireSettings'), closeSettings:closePanelView
+    settings:()=>{if(trainingOrigin)practice.pause();openPanelView('repertoireSettings');}, closeSettings:closePanelView
   }) : null;
   window.InstinctaZero.openRepertoires = id => {
     library.fromManager();

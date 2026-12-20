@@ -65,6 +65,82 @@ class RepertoireStoreTest {
         bytes = fixture.readBytes();fixture.copyTo(File(context.filesDir,"mobile_repertoire.sqlite")); store = RepertoireStore(context)
         store.install(bytes.inputStream(), RepertoireStore.hash(bytes))
     }
+    private fun route(line:String):JSONObject {
+        val moves=line.split(" ")
+        var pos=fen(emptyList())
+        val entries=JSONArray()
+        for(move in moves){
+            pos=RepertoireLegalMoves.from(pos).first { it.uci==move }.fen
+            entries.put(JSONObject().put("fen",pos).put("san",move))
+        }
+        return JSONObject().put("id","black").put("selected",JSONArray(listOf("black"))).put("history",JSONArray(moves))
+            .put("root",root).put("entries",entries).put("fen",pos)
+    }
+
+    @Test fun sicilianForkChoosesEitherMoveAndReplansInPlace(){
+        val path="e2e4 c7c5 g1f3 e7e6 b2b3 a7a6 c2c4"
+        fun choose(move:String)=store.edit(route("$path $move").put("fen",route(path).getString("fen")).put("kind","main"))
+        fun recs():Map<String,String>{
+            val moves=store.lookup(route(path)).getJSONArray("results").getJSONObject(0).getJSONArray("moves")
+            return (0 until moves.length()).associate { moves.getJSONObject(it).let { m->m.getString("uci") to m.getString("recommendation") } }
+        }
+        store.edit(route("$path d7d5").put("kind","add"))
+        store.edit(route(path).put("history",route("$path b8c6").getJSONArray("history")).put("adopt",true).put("kind","main"))
+        assertEquals(mapOf("b8c6" to "main","d7d5" to "alternative"),recs())
+        store.edit(route("$path b8c6").put("fen",route(path).getString("fen")).put("kind","clear_label"))
+        assertEquals(listOf("unassigned","unassigned"),recs().values.toList())
+        val trainer=OpeningTrainer(store,context.filesDir)
+        val q=JSONObject().put("action","training_start").put("branch",route(path).getString("fen"))
+            .put("options",JSONObject().put("ids",JSONArray(listOf("black"))))
+        val first=trainer.handle(q)
+        choose("d7d5")
+        assertEquals("alternative",recs()["b8c6"])
+        choose("b8c6")
+        assertEquals("alternative",recs()["d7d5"])
+        val refreshed=trainer.handle(q.put("action","training_refresh").put("token",first.getString("token")))
+        assertTrue(refreshed.getBoolean("retained"))
+        assertEquals("b8c6",refreshed.getJSONArray("answers").getJSONObject(0).getString("uci"))
+    }
+
+    @Test fun branchSwitchCutsOnlyThisOrderAndRetainsTheSharedReply(){
+        val nf3="g1f3 d7d5 d2d4"
+        val d4="d2d4 d7d5 g1f3"
+        // Two source chapters can end on one position. Ordinary Add line
+        // would deduplicate the second chapter's already-known destination.
+        updateSource { db ->
+            var id=200
+            for(line in listOf("$nf3 g8f6 c2c4 d5c4","g1f3 d7d5 g2g3 c7c5",d4)){
+                val entries=route(line).getJSONArray("entries")
+                var parent=101
+                for((i,move) in line.split(" ").withIndex()){
+                    db.execSQL("INSERT INTO nodes VALUES(?,?,'black',?,?,?,'repertoire',1,0,'','',?)",
+                        arrayOf<Any>(++id,parent,"path-$id",move,move,entries.getJSONObject(i).getString("fen")))
+                    parent=id
+                }
+            }
+        }
+        val options=JSONObject().put("ids",JSONArray(listOf("black")))
+        val start=JSONObject().put("action","training_start").put("options",options).put("drill",true)
+        val trainer=OpeningTrainer(store,context.filesDir)
+        val mute=JSONObject().put("action","training_mute").put("rep","black").put("fen",root).put("uci","g1f3")
+        fun lines(engine:OpeningTrainer):List<String>{
+            var item=engine.handle(start)
+            return buildList { while(item.has("answer")){
+                val path=item.getJSONArray("moves")
+                add((0 until path.length()).joinToString(" "){path.getString(it)}+" "+item.getString("answer"))
+                item=engine.handle(JSONObject().put("action","training_next").put("token",item.getString("token")))
+            } }
+        }
+        assertTrue("g1f3 d7d5 g2g3 c7c5" in lines(trainer))
+        trainer.handle(mute.put("off",true))
+        val enabled=lines(OpeningTrainer(store,context.filesDir))
+        assertFalse(enabled.any { it.startsWith("g1f3") })
+        assertTrue("$d4 g8f6 c2c4 d5c4" in enabled)
+        assertFalse(trainer.handle(JSONObject(start.toString()).put("branch",fen(listOf("g1f3")))).has("answer"))
+        trainer.handle(mute.put("off",false))
+        assertTrue("g1f3 d7d5" in lines(trainer))
+    }
+
     @Test fun studyingAnExtensionKeepsTheQuestionAndRefreshesTheNextPlan() {
         val trainer=OpeningTrainer(store,context.filesDir)
         val options=JSONObject().put("ids",JSONArray(listOf("white")))

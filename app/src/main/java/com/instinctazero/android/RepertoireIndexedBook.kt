@@ -118,8 +118,10 @@ internal class RepertoireIndexedBook(private val db:SQLiteDatabase,private val r
         val chosen=candidates.firstOrNull { adjustments(edge.before)[it.uci]?.kind=="main" }
         if(chosen!=null)return if(chosen.uci==edge.uci)"main" else "alternative"
         if(candidates.size==1)return "main"
-        if(edge.reentry || candidates.none { !it.optional })return "unassigned"
-        return if(edge.optional)"alternative" else "main"
+        // Several course chapters (or a local addition) can each supply a
+        // first choice. No unique main exists until the user picks one.
+        val primary=candidates.singleOrNull { !it.optional && !it.reentry } ?: return "unassigned"
+        return when { edge.reentry -> "unassigned"; edge.uci==primary.uci -> "main"; else -> "alternative" }
     }
     // An explicitly recorded route can also converge. Different source games
     // repeating the same edge don't count. uz_occ_position indexes this probe.

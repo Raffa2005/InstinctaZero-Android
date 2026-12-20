@@ -124,18 +124,22 @@ window.createOpeningTrainer=function(api){
     const actions=exploring()?api.studyActions():'';
     const html='<div class="training-dashboard">'+comments+actions+output+
       (note?'<p role="status">'+safe(note)+'</p>':'')+'</div>';
-    if(lastDashboard!==html || !api.panel.querySelector('.training-dashboard')){
+    const entering=!api.panel.querySelector('.training-dashboard');
+    if(lastDashboard!==html || entering){
       api.panel.innerHTML=lastDashboard=html;
       if(actions)api.bindActions();
-      if(shownNode!==api.current())api.panel.scrollTop=0;
+      if(entering || shownNode!==api.current())api.panel.scrollTop=0;
       shownNode=api.current();
     }
   }
+  let branchFen="";
+  const answered=new Set();
   function start(onlyBranch){
     clearTimeout(timer);stamp++;scoped=onlyBranch;seen=0;message=summary='';
     branch=true;stats=null;
     busy='Preparing…';paint();
-    send('start',{options,drill,branch:scoped?api.fen():''},next);
+    branchFen=scoped?api.fen():'';
+    send('start',{options,drill,branch:branchFen},next);
   }
   let remaining=[],lesson=null,revealed=null,pendingSave=null;
   let transition,walking=false,autoPending=false,answerNode=null,endMove=null;
@@ -153,7 +157,7 @@ window.createOpeningTrainer=function(api){
       const text=seen?(drill?'Drilled ':'Reviewed ')+seen+' positions':data.available?'Nothing due':'No matching moves';
       stop();summary=text;paint();return;
     }
-    stats=data.stats;card=data;solved=failed=false;message='';
+    answered.clear();stats=data.stats;card=data;solved=failed=false;message='';
     remaining=[...card.answers];lesson=remaining.find(a=>a.new);revealed=point=answerNode=endMove=null;autoPending=false;
     const steps=api.position(card);
     function follow(){
@@ -212,6 +216,26 @@ window.createOpeningTrainer=function(api){
     api.caption(count);
     if(api.showStats())dashboard();
   }
+  function edited(kind){
+    if(!card){refreshStats();return;}
+    if(kind==='comment' || kind==='reset_comment')return;
+    pause();
+    const previous=card;
+    busy='Updating…';paint();
+    send('refresh',{token:card.token,options,drill,branch:branchFen},data=>{
+      if(card!==previous)return;
+      busy='';
+      if(!data.retained){next(data);return;}
+      card=data;stats=data.stats;
+      remaining=card.answers.filter(a=>!answered.has(a.uci));
+      if(!solved && !revealed){
+        if(!remaining.length){advance();return;}
+        lesson=remaining.find(a=>a.new);message='';
+      }
+      if(previous.reps.join()!==data.reps.join())api.refresh();
+      api.arrows();paint();
+    });
+  }
   function advance(){
     seen++;busy='Loading…';paint();
     send('next',{token:card.token},next);
@@ -233,7 +257,7 @@ window.createOpeningTrainer=function(api){
   function miss(){
     // Only unaided recall reaches this path, never a guided introduction.
     const answer=remaining.shift();
-    revealed=answer.uci;
+    answered.add(answer.uci);revealed=answer.uci;
     endMove=answer.lineEnd?answer.uci:null;
     message='Missed · '+answer.san;
     api.arrows();
@@ -252,7 +276,7 @@ window.createOpeningTrainer=function(api){
     // Back to training restores the same arrow and outstanding answers.
     if(revealed || (lesson && uci!==lesson.uci))return;
     if(!answer){miss();return false;}
-    remaining=remaining.filter(a=>a!==answer);
+    answered.add(uci);remaining=remaining.filter(a=>a!==answer);
     solved=true;
     endMove=answer.lineEnd?uci:null;
     const mode=options.continueMode;
@@ -356,8 +380,7 @@ window.createOpeningTrainer=function(api){
       if(answerNode && api.current()!==answerNode)pause();
       summary='';refreshStats();paint();
     },
-    changed(){if(card)stop();else refreshStats();},
-    edited(){if(!card)refreshStats();},
+    edited,
     get locked(){return !!(walking || card && (saving || failed || busy));},
     get arrow(){return card && !solved && api.current()===point?revealed || lesson?.uci:null;},
     get feedback(){return !!revealed;},
