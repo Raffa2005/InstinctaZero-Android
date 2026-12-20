@@ -53,6 +53,7 @@ try{for(const [width,height]of [[360,640],[390,780],[412,844]]){
  await count(1);await geometry(['g1f3']);await count(8);
  await page.getByRole('switch',{name:'Arrows',exact:true}).tap();assert.equal(await page.locator('.analysis-arrow').count(),0);
  await page.getByRole('switch',{name:'Arrows',exact:true}).tap();await geometry(['g1f3','f3h4','h4f5']);
+ await page.locator('[data-section="Leela"]').tap();
  await page.getByRole('switch',{name:'Leela',exact:true}).tap();assert.equal(await page.locator('.analysis-arrow').count(),0);
  const off=await page.evaluate(()=>window.__test.requests.length);await page.getByRole('switch',{name:'Leela',exact:true}).tap();await page.waitForFunction(n=>window.__test.requests.length>n,off);await page.evaluate(()=>window.__emit());
  await page.locator('[data-action=settings]').tap();await geometry(['g1f3','f3h4','h4f5']);await page.screenshot({path:`${output}/white-${width}.png`});

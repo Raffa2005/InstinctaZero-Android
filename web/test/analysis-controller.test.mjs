@@ -49,8 +49,12 @@ test('notation is an inline mainline and introduces structure only for real sibl
   const c5 = { id:4, color:'b', number:1, san:'c5', children:[] };
   e4.children = [e5, c5];
   const branches = render(root);
-  assert.equal((branches.match(/class="variation"/g) || []).length, 2);
-  assert.equal((branches.match(/1\.\.\./g) || []).length, 2);
+  assert.equal((branches.match(/class="variation"/g) || []).length, 1);
+  assert.equal((branches.match(/1\.\.\./g) || []).length, 1);
+  assert.match(branches.replace(/<[^>]*>/g,''), /^1\.e4e5\(1\.\.\.c5\)2\.Nf3$/);
+  const d4 = { id:5, color:'w', number:1, san:'d4', children:[] };
+  root.children.push(d4);
+  assert.match(render(root).replace(/<[^>]*>/g,''), /^1\.e4\(1\.d4\)1\.\.\.e5\(1\.\.\.c5\)2\.Nf3$/);
   assert.match(style, /\.variations\{display:block;/);
   assert.match(style, /\.variation\{display:block\}/);
 });

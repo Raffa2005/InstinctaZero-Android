@@ -241,7 +241,7 @@
     return nodes.get(0).c;
   }
   function cursorForHistory(moves) { let node = root; for (const uci of Array.isArray(moves) ? moves : []) { const child = node.children.find(item => moveUci(item) === uci); if (!child) break; node = child; } return node; }
-  function applyStudyState(raw) { if (!raw || ![1,2].includes(raw.v) || typeof raw.initialFen !== 'string') return false; try { const tree=decodedTree(raw),probe = new Chess(raw.initialFen); const gameId = !raw.editedPosition && typeof raw.gameId === 'string' && /^[A-Za-z0-9]{8,16}$/.test(raw.gameId) ? raw.gameId : null; restoring = true; resetRoot(probe.fen({forceEnpassantSquare:true}), { gameId, editedPosition:raw.editedPosition === true, initialFen:probe.fen({forceEnpassantSquare:true}), title:String(raw.title || (gameId ? 'Completed game' : 'Local analysis')).slice(0,80), subtitle:String(raw.subtitle || 'Starting position').slice(0,120) }); rebuildTree(tree, root); root.selectedChild = mainlineChild(root); cursor = cursorForHistory(raw.cursor); if(history().length!==(raw.cursor || []).length)throw Error('Saved cursor missing');chess.load(cursor.fen); tab = ['info','moves','engine','chart','book','repertoire'].includes(raw.tab) ? raw.tab : 'engine'; wrap.classList.toggle('orientation-black', raw.black === true); wrap.classList.toggle('orientation-white', raw.black !== true); if ((raw.black === true) !== (ground.state.orientation === 'black')) ground.toggleOrientation(); wrap.classList.remove('expanded'); sync(null); restoring = false; savedRevision=raw.revision || 0;replaceSavedTree=raw.v!==2;dirtyBranches.clear();return true; } catch (_) { restoring = false; return false; } }
+  function applyStudyState(raw) { if (!raw || ![1,2].includes(raw.v) || typeof raw.initialFen !== 'string') return false; try { const tree=decodedTree(raw),probe = new Chess(raw.initialFen); const gameId = !raw.editedPosition && typeof raw.gameId === 'string' && /^[A-Za-z0-9]{8,16}$/.test(raw.gameId) ? raw.gameId : null; restoring = true; resetRoot(probe.fen({forceEnpassantSquare:true}), { gameId, editedPosition:raw.editedPosition === true, initialFen:probe.fen({forceEnpassantSquare:true}), title:String(raw.title || (gameId ? 'Completed game' : 'Local analysis')).slice(0,80), subtitle:String(raw.subtitle || 'Starting position').slice(0,120) }); rebuildTree(tree, root); root.selectedChild = mainlineChild(root); cursor = cursorForHistory(raw.cursor); if(history().length!==(raw.cursor || []).length)throw Error('Saved cursor missing');chess.load(cursor.fen); tab = ['info','moves','engine','book','repertoire'].includes(raw.tab) ? raw.tab : 'engine'; wrap.classList.toggle('orientation-black', raw.black === true); wrap.classList.toggle('orientation-white', raw.black !== true); if ((raw.black === true) !== (ground.state.orientation === 'black')) ground.toggleOrientation(); wrap.classList.remove('expanded'); sync(null); restoring = false; savedRevision=raw.revision || 0;replaceSavedTree=raw.v!==2;dirtyBranches.clear();return true; } catch (_) { restoring = false; return false; } }
   function loadStudyState() { if (!native() || !native().getStudyState) return false; try { const raw=JSON.parse(native().getStudyState() || '{}');if(!Object.keys(raw).length)return false;if(!applyStudyState(raw))throw Error('restore');return true; } catch (_) { loadFailed=true;saveNotice('Saved board could not be opened · untouched · tap to retry');return false; } }
   function archivedTitle(game) { const white = game.white && (game.white.name || game.white.user || game.white.username) || 'White', black = game.black && (game.black.name || game.black.user || game.black.username) || 'Black'; return String(white + ' – ' + black).slice(0,80); }
   function stopGameLoad() { ++gameLoadId; gameLoading = null; wrap.classList.remove('game-loading'); }
@@ -399,104 +399,289 @@
       (!settings.enabled && (engine.error || fish.error || fish.pcError)?'<button data-engine-retry>Retry analysis</button>':'')+'</div>';
   }
   function moveMarkup(child, variationRoot) { const number = child.color === 'w' ? child.number + '.' : variationRoot ? child.number + '...' : ''; return '<button class="move ' + (child === cursor ? 'current' : '') + '" data-node="' + child.id + '">' + (number ? '<span class="no">' + number + '</span>' : '') + safe(child.san) + '</button>'; }
+  // PGN places each alternative immediately after the move it replaces. Resume
+  // the principal line outside the parentheses and repeat black's number if needed.
+  // An explicit stack keeps imported games with long forced lines safe.
   function renderMoves(node) {
-    const parts=[],stack=[node];
-    while(stack.length){const next=stack.pop();if(typeof next==='string'){parts.push(next);continue;}if(!next.children.length)continue;
-      if(next.children.length===1){parts.push(moveMarkup(next.children[0],false));stack.push(next.children[0]);}
-      else {parts.push('<div class="variations">');stack.push('</div>');for(let i=next.children.length-1;i>=0;i--){const child=next.children[i];stack.push('</div>',child,'<div class="variation">'+moveMarkup(child,true));}}
-    }return parts.join('');
+    const parts=[], stack=[{node,number:true}];
+    while(stack.length) {
+      const current=stack.pop();
+      if(typeof current==='string'){parts.push(current);continue;}
+      const children=current.node.children;
+      if(!children.length)continue;
+      const main=children[0], branched=children.length>1;
+      parts.push(moveMarkup(main,current.number));
+      stack.push({node:main,number:branched});
+      if(!branched)continue;
+      parts.push('<div class="variations">');
+      stack.push('</div>');
+      for(let i=children.length-1;i>0;i--){
+        const child=children[i];
+        stack.push(')</div>',{node:child,number:false},'<div class="variation">('+moveMarkup(child,true));
+      }
+    }
+    return parts.join('');
   }
   function movesPanel() { return root.children.length ? '<div class="moves">' + renderMoves(root) + '</div>' : '<div class="empty">Tap or drag a legal move to begin a local line.</div>'; }
   function resultPercentages(result) { const games = finiteMetric(result.games) || (finiteMetric(result.white) || 0) + (finiteMetric(result.draws) || 0) + (finiteMetric(result.black) || 0); const requested = [finiteMetric(result.white_pct), finiteMetric(result.draw_pct), finiteMetric(result.black_pct)]; const counts = [finiteMetric(result.white) || 0, finiteMetric(result.draws) || 0, finiteMetric(result.black) || 0]; const values = requested.every(value => value !== null) ? requested : counts.map(value => games > 0 ? 100 * value / games : 0); const total = values.reduce((sum, value) => sum + Math.max(0, value), 0); return total > 0 ? values.map(value => Math.max(0, value) * 100 / total) : [0, 0, 0]; }
   function resultBar(result, index) { const values = resultPercentages(result); const white = values[0], draw = values[1], black = values[2], whiteEnd = white, drawEnd = white + draw; const label = Math.round(white) + '% white, ' + Math.round(draw) + '% draws, ' + Math.round(black) + '% black'; const percent = value => Math.max(0, Math.min(100, value)) + '%'; const text = (value, x, className) => value < 13 ? '' : '<text' + (className ? ' class="' + className + '"' : '') + ' x="' + percent(x) + '" y="14">' + Math.round(value) + '%</text>'; return '<svg class="result-bar" role="img" aria-label="' + safe(label) + '"><defs><clipPath id="book-bar-' + index + '"><rect width="100%" height="20" rx="10"/></clipPath></defs><g clip-path="url(#book-bar-' + index + ')"><rect class="result-white" width="' + percent(white) + '" height="20"/><rect class="result-draw" x="' + percent(whiteEnd) + '" width="' + percent(draw) + '" height="20"/><rect class="result-black" x="' + percent(drawEnd) + '" width="' + percent(black) + '" height="20"/></g><rect class="result-outline" x="0.25%" y="0.5" width="99.5%" height="19" rx="9.5"/>' + text(white, white / 2, 'on-white') + text(draw, white + draw / 2, '') + text(black, drawEnd + black / 2, '') + '</svg>'; }
   function bookPanel() { if (book.loading) return '<div class="empty">Opening book…</div>'; if (book.error) return '<div class="empty">' + safe(privacy.error(book.error,'Opening book unavailable. Check the PC connection or retry.')) + '</div>'; if (!book.data) return '<div class="empty">Opening book is ready when connected.</div>'; const total = book.data.totals || {}; const totalGames = finiteMetric(total.games) || 0; const sourceMoves = Array.isArray(book.data.moves) ? book.data.moves : []; if (!totalGames || !sourceMoves.length) return '<div class="empty">No explorer moves for this position.</div>'; const summary = '<div class="book-move book-summary"><b>Σ</b><span class="book-share">100%</span><span class="book-games">' + safe(compactCount(totalGames)) + '</span>' + resultBar(total, 'total') + '</div>'; const moves = sourceMoves.map((move, index) => { const games = finiteMetric(move.games) || 0; const reportedShare = finiteMetric(move.share_pct); const share = reportedShare === null ? (totalGames > 0 ? Math.max(0, Math.min(100, games / totalGames * 100)) : 0) : Math.max(0, Math.min(100, reportedShare)); return '<button class="book-move" data-uci="' + safe(move.uci) + '"><b>' + safe(move.san || move.uci) + '</b><span class="book-share">' + Math.round(share) + '%</span><span class="book-games">' + safe(compactCount(games)) + '</span>' + resultBar(move, index) + '</button>'; }).join(''); return '<div class="book-moves">' + moves + summary + '</div>'; }
-  function switchButton(name, label, enabled) { return '<button class="touch-switch' + (enabled ? ' on' : '') + '" data-switch="' + name + '" role="switch" aria-checked="' + enabled + '"><span>' + label + '</span><i aria-hidden="true"></i></button>'; }
-  function filterSummary(values) { return values.length ? values.join(' · ') : 'All'; }
-  function chip(value, label, selected) { return '<button class="filter-chip' + (selected ? ' selected' : '') + '" data-filter="' + safe(value) + '" aria-pressed="' + selected + '">' + safe(label) + '</button>'; }
-  function panelViewHtml() {
-    if (panelView === 'repertoireSettings') return repertoirePanel ? privacy.html(repertoirePanel.settingsHtml()) : '';
-    if (panelView === 'settings') {
-      const row=(label,key,min,max,value,readout)=>'<label class="range-row"><span>'+label+'</span><b data-'+key+'-readout>'+readout+'</b><input data-'+key+' type="range" min="'+min+'" max="'+max+'" value="'+value+'" aria-label="'+label+'"></label>';
-      const selector='<div class="settings-segments">'+['Board','Leela','Stockfish'].map(s=>'<button data-section="'+s+'" aria-pressed="'+(s===settingsSection)+'">'+s+'</button>').join('')+'</div>';
-      let controls;
-      if(settingsSection==='Leela')controls=
-        '<div class="backend-row"><span>Engine</span><button data-backend="cpu" class="'+(settings.backend==='cpu'?'selected':'')+'">CPU · safe</button><button data-backend="sycl" class="'+(settings.backend==='sycl'?'selected':'')+'">iGPU · exact</button></div>'+
-        row('Nodes','nodes',0,NODE_OPTIONS.length-1,NODE_OPTIONS.indexOf(settings.nodes),compactCount(settings.nodes))+
-        row('Lines','leela-lines',0,8,settings.leelaLines,settings.leelaLines||'All')+switchButton('leela','Leela',settings.enabled);
-      else if(settingsSection==='Stockfish'){
-        const opt=(key,label,active)=>'<button data-fish="'+key+'" aria-pressed="'+active+'">'+label+'</button>';
-        controls='<div class="fish-source"><span>PC</span>'+opt('server',fish.server?'On':'Off',fish.server)+'</div>'+
-          '<div class="fish-source"><span>Phone</span>'+opt('off','Off',fish.local==='off')+['lite','full'].map(key=>opt(key,(fish[key]?'':'↓ ')+(key==='lite'?'Lite':'Full'),fish.local===key)).join('')+'</div>'+
-          row('Lines','sf-lines',1,8,settings.sfLines,settings.sfLines)+(fish.local==='off'?'':row('Phone depth','sf-depth',8,24,settings.sfDepth,settings.sfDepth))+
-          '<small role="status">'+safe(fish.download || 'Lite 1.9 MB · Full 99 MB')+'</small>';
-      }else controls=row('Arrows','arrow-count',1,8,settings.arrowCount,settings.arrowCount)+
-        '<div class="arrow-mode-row" role="group" aria-label="Move arrows">'+['best','maneuver'].map(m=>'<button data-arrow-mode="'+m+'" aria-pressed="'+(settings.arrowMode===m)+'">'+(m==='best'?'Best moves':'Best + maneuver')+'</button>').join('')+'</div>'+
-        '<div class="switch-row">'+switchButton('arrows','Arrows',settings.showArrows)+switchButton('smartInput','One tap',settings.smartInput)+'</div>';
-      return '<div class="panel-view compact-settings">'+selector+controls+'</div>';
+  // A single command model drives Android's Dialog/Switch/SeekBar surface and the
+  // standalone controller preview. Only public settings, no game or account data, cross it.
+  function optionModel() {
+    const rows = [], kind = panelView;
+    const action = (key,label,icon,disabled=false) => rows.push({type:'action',key,label,icon,disabled});
+    const toggle = (key,label,on) => rows.push({type:'toggle',key,label,on});
+    const choice = (key,label,choices) => rows.push({type:'choice',key,label,choices});
+    const slider = (key,label,values,current,format=String) => rows.push({
+      type:'slider',key,label,values,index:values.indexOf(current),labels:values.map(format)
+    });
+    const steps = (from,to) => Array.from({length:to-from+1},(_,i)=>i+from);
+    const chip = (value,label,on,disabled=false) => ({value,label,on,disabled});
+    let title = 'Board';
+    if (kind==='settings') {
+      title='Preferences';
+      choice('section','',['Board','Leela','Stockfish'].map(s=>chip(s,s,s===settingsSection)));
+      if (settingsSection==='Board') {
+        toggle('smartInput','One tap',settings.smartInput);
+        toggle('arrows','Arrows',settings.showArrows);
+        slider('arrow-count','Arrow count',steps(1,8),settings.arrowCount);
+        choice('arrow-mode','',[chip('best','Best moves',settings.arrowMode==='best'),
+          chip('maneuver','Best + maneuver',settings.arrowMode==='maneuver')]);
+      } else if (settingsSection==='Leela') {
+        toggle('leela','Leela',settings.enabled);
+        choice('backend','',[chip('cpu','CPU',settings.backend==='cpu'),chip('sycl','iGPU',settings.backend==='sycl')]);
+        slider('nodes','Nodes',NODE_OPTIONS,settings.nodes,compactCount);
+        slider('leela-lines','Lines',steps(0,8),settings.leelaLines,n=>n || 'All');
+      } else {
+        toggle('server','PC · unlimited',fish.server);
+        choice('fish','Phone',['off','lite','full'].map(key=>{
+          const name=key==='off'?'Off':key==='lite'?'Lite':'Full';
+          return chip(key,(key==='off'||fish[key]?'':'↓ ')+name,fish.local===key,!!fish.pendingPack && key!=='off');
+        }));
+        rows.push({type:'note',label:fish.download || 'Lite 1.9 MB · Full 99 MB'});
+        slider('sf-lines','Lines',steps(1,8),settings.sfLines);
+        if(fish.local!=='off')slider('sf-depth','Phone depth',steps(8,24),settings.sfDepth);
+      }
+    } else if(kind==='bookSettings') {
+      title='Opening book';
+      choice('source','',[chip('masters','Masters',settings.bookSource==='masters'),
+        chip('lichess','Lichess',settings.bookSource==='lichess')]);
+      if(settings.bookSource==='lichess') {
+        choice('filter',settings.bookSpeeds.length?'Speed':'Speed · All',BOOK_SPEEDS.map(value =>
+          chip(value,value==='correspondence'?'Corr.':value[0].toUpperCase()+value.slice(1),settings.bookSpeeds.includes(value))));
+        choice('filter',settings.bookRatings.length?'Rating':'Rating · All',
+          BOOK_RATINGS.map(value => chip(value, value, settings.bookRatings.includes(value))));
+      }
+    } else if(kind==='study') {
+      action('editor','Board editor','\uf044');
+      if(studyContext.editedPosition)action('source-board','Return to saved board','\uf0e2');
+      if(native()?.openRepertoireLibrary)action('library','Repertoire library','\uf02d');
+      action('preferences','Preferences','\uf013');
+      action('reset','New / reset','\uf01e');
+      action('delete','Delete current branch','\uf1f8',!cursor.parent);
+    } else if(kind==='variationActions') {
+      title='Variation · '+(variationTarget?.san || '');
+      action('promote-variation','Promote to main line','\uf062');
+      action('delete-variation','Delete variation','\uf1f8');
+      action('dismiss','Cancel','\uf00d');
+    } else if(kind==='confirmDelete' || kind==='confirmReset') {
+      const reset=kind==='confirmReset';
+      title=reset?'Reset this board?':'Delete current branch?';
+      action(reset?'confirm-reset':'confirm-delete',reset?'Reset':'Delete','\uf1f8');
+      action('dismiss','Keep','\uf00d');
     }
-    if (panelView === 'bookSettings') return '<div class="panel-view book-settings">' +
-      '<div class="source-row"><button data-source="masters" aria-pressed="' + (settings.bookSource === 'masters') + '" class="' + (settings.bookSource === 'masters' ? 'selected' : '') + '">Masters</button><button data-source="lichess" aria-pressed="' + (settings.bookSource === 'lichess') + '" class="' + (settings.bookSource === 'lichess' ? 'selected' : '') + '">Lichess</button></div>' +
-      (settings.bookSource === 'lichess' ? '<div class="filter-title">Speed <small>' + safe(filterSummary(settings.bookSpeeds)) + '</small></div><div class="filter-grid filter-five">' + BOOK_SPEEDS.map(value => chip(value, value === 'correspondence' ? 'Corr.' : value[0].toUpperCase() + value.slice(1), settings.bookSpeeds.includes(value))).join('') + '</div><div class="filter-title">Rating <small>' + safe(filterSummary(settings.bookRatings)) + '</small></div><div class="filter-grid filter-five">' + BOOK_RATINGS.map(value => chip(value, value, settings.bookRatings.includes(value))).join('') + '</div>' : '') + '</div>';
-    if (panelView === 'confirmDelete') return '<div class="panel-view"><p>Delete the current branch?</p><div class="panel-buttons"><button data-confirm-delete>Delete</button><button data-cancel-delete>Keep</button></div></div>';
-    if (panelView === 'variationActions') return '<div class="panel-view"><div class="panel-readout"><span>Variation</span><b>' + safe(variationTarget && variationTarget.san || '') + '</b></div><div class="panel-buttons panel-buttons-stack"><button data-promote-variation>Promote to main line</button><button data-delete-variation>Delete variation</button><button data-cancel-variation>Cancel</button></div></div>';
-    return '<div class="panel-view"><div class="panel-buttons panel-buttons-stack"><button data-editor>Board editor</button>' + (studyContext.editedPosition ? '<button data-source-board>Return to saved board</button>' : '') + '<button data-reset>New / reset</button><button data-delete' + (cursor.parent ? '' : ' disabled') + '>Delete current branch</button></div></div>';
+    return {kind,title,rows};
+  }
+  function panelViewHtml() {
+    if (panelView==='repertoireSettings')return repertoirePanel ? privacy.html(repertoirePanel.settingsHtml()) : '';
+    const model=optionModel();
+    return '<div class="panel-view compact-settings">'+model.rows.map(row=>{
+      const key=row.key,tag='data-command="'+key+'"';
+      if(row.type==='action')return '<button '+tag+' data-'+key+(row.disabled?' disabled':'')+'>'+safe(row.label)+'</button>';
+      if(row.type==='toggle')return '<button class="touch-switch'+(row.on?' on':'')+'" role="switch" aria-checked="'+row.on+'" '+
+        tag+(key==='server'?' data-fish="server"':'')+'><span>'+safe(row.label)+'</span><i></i></button>';
+      if(row.type==='note')return '<small>'+safe(row.label)+'</small>';
+      if(row.type==='slider') {
+        const first=key==='nodes'?0:row.values[0],value=first+row.index;
+        return '<label class="range-row">'+safe(row.label)+'<b>'+safe(row.labels[row.index])+'</b><input type="range" '+
+          tag+' data-'+key+' min="'+first+'" max="'+(first+row.values.length-1)+'" value="'+value+'"></label>';
+      }
+      return '<div class="choice">'+row.choices.map(c=>'<button '+tag+' data-'+key+'="'+c.value+'" value="'+c.value+
+        '" aria-pressed="'+c.on+'"'+(c.disabled?' disabled':'')+'>'+safe(c.label)+'</button>').join('')+'</div>';
+    }).join('')+'</div>';
   }
   function heading() {
     const both=fish.server && fish.local!=='off', scores=[];
     if(fish.server)scores.push(whiteEvalText(gameLoading ? null : fish.pcLines[0])+' · '+(both?'SF PC':'Stockfish'));
     if(fish.local!=='off')scores.push(whiteEvalText(gameLoading ? null : fish.phoneLines[0])+' · '+(both?'SF phone':'Stockfish'));
     sfScore.hidden=!scores.length; sfScore.textContent=scores.map(score=>score.replace(/ /g, '\u00a0')).join('  ');
-    title.hidden=!settings.enabled && scores.length>0;
+    title.hidden=!settings.enabled;
+    document.getElementById('tab-title').hidden=!settings.enabled && !scores.length;
     const best=gameLoading ? null : (engine.lines[0] || engine.stats?.inherited_eval);
-    title.textContent=settings.enabled?whiteEvalText(best)+' · Leela':({moves:'Moves',info:'Position',engine:'Engines off',chart:'',book:'Opening book',repertoire:'Repertoires'})[tab];
+    title.textContent=settings.enabled?whiteEvalText(best)+' · Leela':'';
     if(gameLoading) { document.querySelector('[data-study-title]').textContent=privacy.title(gameLoading.title,true);document.querySelector('.game-title small').textContent='Loading game…';return; }
     document.querySelector('[data-study-title]').textContent = repertoirePanel && repertoirePanel.isLibrary() ? 'Repertoires' : privacy.title(studyContext.title,!!studyContext.gameId); document.querySelector('[data-panel-tab]').hidden = !panelView; document.querySelector('[data-panel-tab]').classList.toggle('selected', !!panelView);  const marker = document.querySelector('[data-tab="repertoire"]'), summary = repertoirePanel ? privacy.text(repertoirePanel.summary()) : ''; if (marker) { marker.setAttribute('title', summary || 'Repertoires'); marker.classList.toggle('rep-covered', !!summary && !summary.startsWith('Outside') && !summary.includes('deviation')); marker.classList.toggle('rep-deviated', summary.startsWith('Outside') || summary.includes('deviation')); } if (repertoirePanel && repertoirePanel.isLibrary()) document.querySelector('.game-title small').textContent = ''; else if (summary) { const subtitle = document.querySelector('.game-title small'); subtitle.textContent = (cursor.san || privacy.subtitle(studyContext.subtitle)) + ' · ' + summary; } if(!summary && clickChoice && clickChoice.current===cursor)document.querySelector('.game-title small').textContent=cursor.san+' · drag back to '+cursor.move.from+' to undo'; else if(!summary && clickChoice && !clickChoice.current && clickChoice.parent===cursor)document.querySelector('.game-title small').textContent='Tap '+clickChoice.to+' for '+(clickChoice.ranking.length>1?'the next piece':'the move'); else if(!summary && !(repertoirePanel && repertoirePanel.isLibrary()))document.querySelector('.game-title small').textContent=cursor.san || (studyContext.gameId?privacy.subtitle(studyContext.subtitle):''); }
   function closePanelView() { const refreshBook = panelView === 'bookSettings' && bookSettingsDirty; panelView = null; variationTarget = null; if (refreshBook) { bookSettingsDirty = false; requestBook(); } renderPanel(); scheduleStudySave(); }
-  function clearAnalysisCaches(node) { delete node.analysisCache; node.children.forEach(clearAnalysisCaches); }
+  function clearAnalysisCaches(node) {
+    const stack=[node];
+    while(stack.length){const item=stack.pop();delete item.analysisCache;stack.push(...item.children);}
+  }
   function persistBookSettings() { saveUiSettings(); cancelBookRequest(); book.data = null; bookSettingsDirty = true; }
   function bindPanelView() {
-    if(panelView==='settings'){
-      panel.querySelectorAll('[data-fish]').forEach(button=>button.onclick=()=>{
-        const key=button.dataset.fish;
-        if(key==='leela'){ settings.enabled=!settings.enabled; saveUiSettings(); }
-        else if(key==='server'){fish.server=!fish.server;native()?.setStockfishOptions?.(fish.local,fish.server);}
-        else if(key==='off' || fish[key]){fish.wanted=null;fish.local=key;native()?.setStockfishOptions?.(key,fish.server);}
-        else {if(fish.pendingPack)return;fish.pendingPack=fish.wanted=key;native()?.downloadStockfish?.(key);fish.download='Downloading '+key+'…';renderPanel();return;}
-        localFish.close();resetTransport();clearEngine('idle');if(settings.enabled)restoreCachedAnalysis();
-        scheduleAnalysis();renderPanel();
-      });
+    if (panelView==='repertoireSettings') { repertoirePanel?.bind(panel); return; }
+    panel.querySelectorAll('button[data-command]').forEach(button=>{
+      button.onclick=()=>onOption(button.dataset.command,button.value);
+    });
+    panel.querySelectorAll('input[data-command]').forEach(control=>{
+      const key=control.dataset.command;
+      const value=()=>key==='nodes'?NODE_OPTIONS[control.value]:Number(control.value);
+      control.oninput=()=>control.previousElementSibling.textContent=key==='nodes'?compactCount(value()):value()||'All';
+      control.onchange=()=>onOption(key,value());
+    });
+  }
+  function onOption(key,value) {
+    if (!panelView) return;
+    if (key==='dismiss') return closePanelView();
+    if (key==='preferences') { settingsSection='Board';return openPanelView('settings'); }
+    if (key==='delete' || key==='reset') return openPanelView(key==='delete'?'confirmDelete':'confirmReset');
+    if (key==='promote-variation')return promoteVariation();
+    if (key==='delete-variation')return deleteVariation();
+    if (key==='editor' || key==='source-board' || key==='library' || key==='confirm-reset' || key==='confirm-delete') {
+      closePanelView();
+      if(key==='editor')return openBoardEditor(true);
+      if(key==='source-board')return returnToSavedBoard();
+      if(key==='library')return native()?.openRepertoireLibrary?.();
+      if(key==='confirm-reset')return resetStudy();
+      return deleteCurrentBranch();
     }
-    if (panelView === 'repertoireSettings') { if (repertoirePanel) repertoirePanel.bind(panel); return; }
-    if (panelView === 'settings') {
-      panel.querySelectorAll('[data-section]').forEach(b=>b.onclick=()=>{settingsSection=b.dataset.section;renderPanel();});
-      for(const [key,field] of [['sf-lines','sfLines'],['sf-depth','sfDepth'],['leela-lines','leelaLines']]){
-        const slider=panel.querySelector('[data-'+key+']');if(!slider)continue;
-        slider.oninput=()=>panel.querySelector('[data-'+key+'-readout]').textContent=Number(slider.value)||'All';
-        slider.onchange=()=>{settings[field]=Number(slider.value);saveUiSettings();if(field==='leelaLines')clearAnalysisCaches(root);
-          resetTransport();clearEngine('idle');if(settings.enabled)restoreCachedAnalysis();scheduleAnalysis();};
+    if (key==='section')settingsSection=value;
+    else if (key==='source') { settings.bookSource=value;persistBookSettings(); }
+    else if (key==='filter') {
+      const rating=BOOK_RATINGS.includes(Number(value)), field=rating?'bookRatings':'bookSpeeds';
+      const next=new Set(settings[field]),option=rating?Number(value):value;
+      if(next.has(option))next.delete(option);else next.add(option);
+      settings[field]=orderedSelection([...next],rating?BOOK_RATINGS:BOOK_SPEEDS);
+      persistBookSettings();
+    } else if (['smartInput','arrows','arrow-mode','arrow-count'].includes(key)) {
+      if(key==='smartInput'){settings.smartInput=!settings.smartInput;clearClickChoice();}
+      if(key==='arrows')settings.showArrows = !settings.showArrows;
+      if(key==='arrow-mode')settings.arrowMode=value;
+      if(key==='arrow-count')settings.arrowCount=clampInteger(value,1,8,settings.arrowCount);
+      saveUiSettings();
+      renderArrows(engine.lines);
+    } else {
+      if(key==='fish' && value!=='off' && !fish[value]){
+        if(fish.pendingPack)return;
+        fish.pendingPack=fish.wanted=value;
+        fish.download='Downloading '+value+'…';
+        native()?.downloadStockfish?.(value);
+        return renderPanel();
       }
-      const nodes = panel.querySelector('[data-nodes]'), arrowsControl = panel.querySelector('[data-arrow-count]');
-      panel.querySelectorAll('[data-backend]').forEach(button => button.onclick = () => { const next = button.dataset.backend; if ((next !== 'cpu' && next !== 'sycl') || next === settings.backend) return; settings.backend = next; clearAnalysisCaches(root); saveUiSettings(); clearEngine('idle'); renderPanel(); scheduleAnalysis(); });
-      if(nodes)nodes.oninput = () => { panel.querySelector('[data-nodes-readout]').textContent = compactCount(NODE_OPTIONS[Number(nodes.value)]); };
-      if(nodes)nodes.onchange = () => { const next = NODE_OPTIONS[Number(nodes.value)]; if (next === settings.nodes) return; settings.nodes = next; clearAnalysisCaches(root); saveUiSettings(); restoreCachedAnalysis(); scheduleAnalysis(); };
-      if(arrowsControl)arrowsControl.oninput = () => { settings.arrowCount = clampInteger(arrowsControl.value, 1, 8, settings.arrowCount); panel.querySelector('[data-arrow-count-readout]').textContent = settings.arrowCount; renderArrows(engine.lines); };
-      if(arrowsControl)arrowsControl.onchange = saveUiSettings;
-      panel.querySelectorAll('[data-arrow-mode]').forEach(button => button.onclick = () => {
-        settings.arrowMode = button.dataset.arrowMode;
-        panel.querySelectorAll('[data-arrow-mode]').forEach(item => item.setAttribute('aria-pressed',item.dataset.arrowMode === settings.arrowMode));
-        saveUiSettings(); renderArrows(engine.lines);
-      });
-      panel.querySelectorAll('[data-switch]').forEach(button => button.onclick = () => { const key = button.dataset.switch; if(key==='smartInput'){settings.smartInput=!settings.smartInput;clearClickChoice();button.classList.toggle('on',settings.smartInput);button.setAttribute('aria-checked',settings.smartInput);saveUiSettings();return;} if (key === 'leela') settings.enabled = !settings.enabled; else settings.showArrows = !settings.showArrows; button.classList.toggle('on', key === 'leela' ? settings.enabled : settings.showArrows); button.setAttribute('aria-checked', key === 'leela' ? settings.enabled : settings.showArrows); saveUiSettings(); renderArrows(engine.lines); if (key === 'leela') { if (settings.enabled) { restoreCachedAnalysis(); scheduleAnalysis(); } else {clearEngine('off');scheduleAnalysis();} } });
-    } else if (panelView === 'bookSettings') {
-      panel.querySelectorAll('[data-source]').forEach(button => button.onclick = () => { const source = button.dataset.source; if (source === settings.bookSource) return; settings.bookSource = source; persistBookSettings(); renderPanel(); });
-      panel.querySelectorAll('[data-filter]').forEach(button => button.onclick = () => { const raw = button.dataset.filter, rating = BOOK_RATINGS.includes(Number(raw)), values = rating ? settings.bookRatings : settings.bookSpeeds, value = rating ? Number(raw) : raw, index = values.indexOf(value); if (index >= 0) values.splice(index, 1); else values.push(value); const allowed = rating ? BOOK_RATINGS : BOOK_SPEEDS; values.splice(0, values.length, ...orderedSelection(values, allowed)); persistBookSettings(); renderPanel(); });
-    } else if (panelView === 'study') { panel.querySelector('[data-editor]').onclick = () => openBoardEditor(true); const sourceBoard = panel.querySelector('[data-source-board]'); if(sourceBoard)sourceBoard.onclick = returnToSavedBoard; panel.querySelector('[data-reset]').onclick = () => { panelView = null; resetStudy(); }; const remove = panel.querySelector('[data-delete]'); if (!remove.disabled) remove.onclick = () => { panelView = 'confirmDelete'; renderPanel(); }; }
-    else if (panelView === 'confirmDelete') { panel.querySelector('[data-confirm-delete]').onclick = () => { panelView = null; deleteCurrentBranch(); }; panel.querySelector('[data-cancel-delete]').onclick = closePanelView; }
-    else if (panelView === 'variationActions') { panel.querySelector('[data-promote-variation]').onclick = promoteVariation; panel.querySelector('[data-delete-variation]').onclick = deleteVariation; panel.querySelector('[data-cancel-variation]').onclick = closePanelView; }
+      switch (key) {
+        case 'fish': fish.wanted=null;fish.local=value;break;
+        case 'server': fish.server=!fish.server;break;
+        case 'leela': settings.enabled=!settings.enabled;break;
+        case 'nodes': settings.nodes=Number(value);break;
+        case 'backend': settings.backend=value;break;
+        case 'leela-lines': settings.leelaLines=Number(value);break;
+        case 'sf-lines': settings.sfLines=Number(value);break;
+        case 'sf-depth': settings.sfDepth=Number(value);break;
+        default: return;
+      }
+      if(key==='fish' || key==='server')native()?.setStockfishOptions?.(fish.local,fish.server);
+      else saveUiSettings();
+      if(['nodes','backend','leela-lines'].includes(key))clearAnalysisCaches(root);
+      if(key==='fish')localFish.close();
+      resetTransport();
+      clearEngine(settings.enabled?'idle':'off');
+      if(settings.enabled)restoreCachedAnalysis();
+      scheduleAnalysis();
+    }
+    renderPanel();
   }
   function bindMoveNode(button) { let held = false, timer = null; const stop = () => { if (timer) clearTimeout(timer); timer = null; }; button.onpointerdown = event => { if (event.pointerType === 'mouse' && event.button !== 0) return; stop(); held = false; const target = findNode(Number(button.dataset.node)); if (!target || !target.parent || target.parent.children.length < 2) return; timer = setTimeout(() => { held = true; variationTarget = target; openPanelView('variationActions'); }, 480); }; button.onpointerup = button.onpointercancel = button.onpointerleave = stop; button.oncontextmenu = event => event.preventDefault(); button.onclick = event => { if (held) { event.preventDefault(); held = false; return; } restore(findNode(Number(button.dataset.node))); }; }
-  function navigationControls() { const prev=document.querySelector('[data-action="prev"]'),next=document.querySelector('[data-action="next"]'),mainline=document.querySelector('[data-action="mainline"]');prev.disabled=!cursor.parent;next.disabled=!mainlineChild(cursor);mainline.disabled=!navigationIntersection();mainline.setAttribute('aria-label',tab==='repertoire'?'Return to intersection':'Return to mainline'); }
-  function renderPanel() { if(!gameLoading && !panelView && tab==='moves' && renderedTreeRevision===treeRevision && panel.querySelector('.moves')) { panel.querySelector('.move.current')?.classList.remove('current');panel.querySelector('[data-node="'+cursor.id+'"]')?.classList.add('current');document.querySelector('.game-title small').textContent=(cursor.san || privacy.subtitle(studyContext.subtitle))+' · '+(chess.turn()==='w'?'White to move':'Black to move');heading();navigationControls();return; } if (gameLoading) { panel.innerHTML = '<div class="empty" role="status">Loading game…</div>'; heading(); for(const name of ['prev','next','mainline']) document.querySelector('[data-action="'+name+'"]').disabled = true; return; }  if (panelView === 'repertoireSettings' && repertoirePanel && repertoirePanel.hasEditorFocus()) { heading(); return; } const preserveEngine = !panelView && tab === 'engine' ? { offsets:new Map([...panel.querySelectorAll('[data-scroll]')].map(el=>[el.dataset.scroll,el.scrollTop])), scrollTop: panel.scrollTop, focusedPv: document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.pv : null } : null; const info = '<div class="empty"><b>Turn:</b> ' + (chess.turn() === 'w' ? 'White' : 'Black') + '<br><b>FEN:</b> ' + safe(chess.fen()) + '<br><b>Leela:</b> ' + safe(engine.status) + '</div>'; document.querySelector('.game-title small').textContent = (cursor.san || privacy.subtitle(studyContext.subtitle)) + ' · ' + (engine.status === 'disconnected' ? 'PC disconnected' : chess.turn() === 'w' ? 'White to move' : 'Black to move'); panel.innerHTML = panelView ? panelViewHtml() : tab === 'engine' ? enginePanel() : tab === 'moves' ? movesPanel() : tab === 'book' ? bookPanel() : tab === 'repertoire' ? (repertoirePanel ? privacy.html(repertoirePanel.html()) : '') : tab === 'info' ? info : '<div class="chart-blank" aria-label="Chart intentionally empty"></div>'; heading(); const retry=panel.querySelector('[data-engine-retry]');if(retry)retry.onclick=()=>scheduleAnalysis(); if (panelView) bindPanelView(); if (!panelView && tab === 'repertoire' && repertoirePanel) repertoirePanel.bind(panel); if(!panelView && tab==='moves')renderedTreeRevision=treeRevision;panel.querySelectorAll('[data-node]').forEach(bindMoveNode); panel.querySelectorAll('[data-uci]').forEach(button => button.onclick = () => playExplorerMove(button.dataset.uci)); panel.querySelectorAll('[data-pv]').forEach(button => button.onclick = () => playUci(button.dataset.pvUci)); if (preserveEngine) { for(const el of panel.querySelectorAll('[data-scroll]'))el.scrollTop=preserveEngine.offsets.get(el.dataset.scroll)||0; panel.scrollTop = preserveEngine.scrollTop; if (preserveEngine.focusedPv != null) { const focused = panel.querySelector('[data-pv="' + preserveEngine.focusedPv + '"]'); if (focused) { focused.focus({ preventScroll:true }); panel.scrollTop = preserveEngine.scrollTop; } } } const prev = document.querySelector('[data-action="prev"]'), next = document.querySelector('[data-action="next"]'), mainline = document.querySelector('[data-action="mainline"]'); prev.disabled = !cursor.parent; next.disabled = !mainlineChild(cursor); mainline.disabled = !navigationIntersection(); mainline.setAttribute('aria-label',tab==='repertoire'?'Return to intersection':'Return to mainline'); }
+  function navigationControls() {
+    const action = key => document.querySelector('[data-action="'+key+'"]');
+    const prev = action('prev'), next = action('next'), mainline = action('mainline');
+    action('first').disabled = prev.disabled = !cursor.parent;
+    action('last').disabled = next.disabled = !mainlineChild(cursor);
+    mainline.disabled = !navigationIntersection();
+    mainline.setAttribute('aria-label',tab==='repertoire'?'Return to intersection':'Return to mainline');
+  }
+  function positionPanel() {
+    const fen=chess.fen({forceEnpassantSquare:true});
+    const turn=chess.turn()==='w'?'White':'Black';
+    return '<div class="position"><div><b>'+turn+' to move</b><span>Move '+safe(fen.split(' ')[5])+'</span></div>'+
+      '<div><b>FEN</b><button data-copy-fen>Copy FEN</button></div><code>'+safe(fen)+'</code>'+
+      '<div><span>Leela · '+safe(engine.status)+'</span><button data-edit-position>Board editor</button></div></div>';
+  }
+  function revealCurrentMove() {
+    if(!cursor.parent){panel.scrollTop=0;return;}
+    requestAnimationFrame(()=>{
+      if(tab==='moves' && !panelView)panel.querySelector('.move.current')?.scrollIntoView({block:'nearest'});
+    });
+  }
+  let sheetOpen = false;
+  function renderPanel() {
+    if (native()?.showOptions) {
+      if (panelView && panelView!=='repertoireSettings') {
+        sheetOpen=true;
+        native().showOptions(JSON.stringify(optionModel()));
+        return;
+      }
+      if(sheetOpen){sheetOpen=false;native().showOptions('{}');}
+    }
+    if(gameLoading) {
+      panel.innerHTML='<div class="empty" role="status">Loading game…</div>';
+      heading();
+      for(const button of document.querySelectorAll('.actions button'))button.disabled=true;
+      return;
+    }
+    if(panelView==='repertoireSettings' && repertoirePanel?.hasEditorFocus()){heading();return;}
+    if(!panelView && tab==='moves' && renderedTreeRevision===treeRevision && panel.querySelector('.moves')) {
+      panel.querySelector('.move.current')?.classList.remove('current');
+      panel.querySelector('[data-node="'+cursor.id+'"]')?.classList.add('current');
+      heading();navigationControls();revealCurrentMove();
+      return;
+    }
+    const engineView=!panelView && tab==='engine';
+    const focus=engineView?document.activeElement?.dataset.pv:null;
+    const offsets=engineView?new Map([...panel.querySelectorAll('[data-scroll]')].map(el=>[el.dataset.scroll,el.scrollTop])):null;
+    const top=panel.scrollTop;
+    panel.innerHTML=panelView?panelViewHtml():
+      tab==='moves'?movesPanel():
+      tab==='engine'?enginePanel():
+      tab==='book'?bookPanel():
+      tab==='repertoire'?(repertoirePanel?privacy.html(repertoirePanel.html()):''):positionPanel();
+    heading();
+    navigationControls();
+    if(panelView){bindPanelView();return;}
+    if(tab==='repertoire'){repertoirePanel?.bind(panel);return;}
+    if(tab==='moves'){
+      renderedTreeRevision=treeRevision;
+      panel.querySelectorAll('[data-node]').forEach(bindMoveNode);
+      revealCurrentMove();
+      return;
+    }
+    if(tab==='info'){
+      panel.querySelector('[data-edit-position]').onclick=()=>openBoardEditor(true);
+      panel.querySelector('[data-copy-fen]').onclick=event=>{
+        const fen=chess.fen({forceEnpassantSquare:true});
+        event.currentTarget.textContent=native()?.copyPositionFen?.(fen)?'Copied':'Copy failed';
+      };
+      return;
+    }
+    panel.querySelectorAll('[data-uci]').forEach(b=>b.onclick=()=>playExplorerMove(b.dataset.uci));
+    if(engineView){
+      const retry=panel.querySelector('[data-engine-retry]');
+      if(retry)retry.onclick=()=>scheduleAnalysis();
+      panel.querySelectorAll('[data-pv]').forEach(b=>b.onclick=()=>playUci(b.dataset.pvUci));
+      for(const row of panel.querySelectorAll('[data-scroll]'))row.scrollTop=offsets.get(row.dataset.scroll)||0;
+      if(focus!=null)panel.querySelector('[data-pv="'+focus+'"]')?.focus({preventScroll:true});
+      panel.scrollTop=top;
+    }
+  }
   function findNode(id) { if(nodeIndex.has(id))return nodeIndex.get(id);const pending=[root];while(pending.length){const n=pending.pop();nodeIndex.set(n.id,n);pending.push(...n.children);}return nodeIndex.get(id) || null; }
   function forgetBranch(node) { const pending=[node];while(pending.length){const n=pending.pop();nodeIndex.delete(n.id);dirtyBranches.delete(n.id);pending.push(...n.children);} }
   function mainlineIntersection(node) { for (let branch = node; branch && branch.parent; branch = branch.parent) if (mainlineChild(branch.parent) !== branch) return branch.parent; return null; }
@@ -650,6 +835,12 @@
   }
 
   window.InstinctaZero = window.InstinctaZero || {};
+  window.InstinctaZero.preferences = () => { settingsSection='Board';openPanelView('settings'); };
+  window.InstinctaZero.onOption = onOption;
+  window.InstinctaZero.resumePosition = () => ({
+    fen:chess.fen(), orientation:ground.state.orientation,
+    move:cursor.san ? cursor.number + (cursor.color==='w' ? '. ' : '… ') + cursor.san : ''
+  });
   window.InstinctaZero.onStockfishDownload = (key,ok) => {
     fishOptions();
     fish.pendingPack=null;
@@ -717,7 +908,7 @@
   window.InstinctaZero.handleAndroidBack = function () { if(editingPosition()) { positionEditor.close(); return true; } if(gameLoading) { stopGameLoad();if(repertoirePanel)repertoirePanel.setActive(analysisActive,false);onPositionChanged();return true; } if (promotionPicker) { promotionPicker.querySelector('[data-cancel]').click(); return true; } if (panelView) { closePanelView(); return true; } if (tab === 'repertoire' && repertoirePanel && repertoirePanel.back()) return true; return false; };
 
   function animatePanel() { if (panel.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) panel.animate([{opacity:.5,transform:'translateY(4px)'},{opacity:1,transform:'translateY(0)'}], {duration:120}); }
-  function setTab(next) { if (gameLoading) { if(['info','moves','engine','chart','book','repertoire'].includes(next))gameLoading.tab = next;return; }  if (repertoirePanel && repertoirePanel.isLibrary() && next !== 'repertoire') repertoirePanel.back(); if (!['info','moves','engine','chart','book','repertoire'].includes(next)) return; if (tab === 'book' && next !== 'book') cancelBookRequest(); const refreshBook = panelView === 'bookSettings' && bookSettingsDirty; panelView = null; variationTarget = null; tab = next; animatePanel(); document.querySelectorAll('.tabs [data-tab]').forEach(item => item.classList.toggle('selected', item.dataset.tab === tab)); renderPanel(); scheduleStudySave(); if (tab === 'repertoire' && repertoirePanel) repertoirePanel.refresh(); if (tab === 'book' || refreshBook) { bookSettingsDirty = false; if (tab === 'book') requestBook(); } }
+  function setTab(next) { if (gameLoading) { if(['info','moves','engine','book','repertoire'].includes(next))gameLoading.tab = next;return; }  if (repertoirePanel && repertoirePanel.isLibrary() && next !== 'repertoire') repertoirePanel.back(); if (!['info','moves','engine','book','repertoire'].includes(next)) return; if (tab === 'book' && next !== 'book') cancelBookRequest(); const refreshBook = panelView === 'bookSettings' && bookSettingsDirty; panelView = null; variationTarget = null; tab = next; panel.scrollTop=0; animatePanel(); document.querySelectorAll('.tabs [data-tab]').forEach(item => item.classList.toggle('selected', item.dataset.tab === tab)); renderPanel(); scheduleStudySave(); if (tab === 'repertoire' && repertoirePanel) repertoirePanel.refresh(); if (tab === 'book' || refreshBook) { bookSettingsDirty = false; if (tab === 'book') requestBook(); } }
   function stopActiveNavigation() { if (activeNavigationStop) activeNavigationStop(); }
   function bindRepeatingNavigation(button, target) { let delay = null, repeat = null, active = false; const stop = () => { active = false; if (delay !== null) clearTimeout(delay); if (repeat !== null) clearInterval(repeat); delay = repeat = null; if (activeNavigationStop === stop) activeNavigationStop = null; button.blur(); }; const go = () => { const next = target(); if (!next) { stop(); return false; } restore(next); button.blur(); return true; }; button.onpointerdown = event => { if (button.disabled) return; event.preventDefault(); stopActiveNavigation(); activeNavigationStop = stop; active = true; if (button.setPointerCapture) { try { button.setPointerCapture(event.pointerId); } catch (_) {} } if (!go()) return; delay = setTimeout(() => { if (active) repeat = setInterval(go, 60); }, 150); }; button.onpointerup = button.onpointercancel = button.onlostpointercapture = stop; button.onclick = event => event.preventDefault(); }
   document.querySelectorAll('.tabs [data-tab]').forEach(button => button.onclick = () => setTab(button.dataset.tab));
@@ -725,7 +916,7 @@
   document.addEventListener('keydown', event => { if (event.key !== 'Escape') return; if (promotionPicker) promotionPicker.querySelector('[data-cancel]').click(); else if (panelView) closePanelView(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) { clearClickChoice();stopActiveNavigation(); saveStudyNow(); resetTransport(); } else if (analysisActive && (settings.enabled || fish.server || fish.local!=='off')) scheduleAnalysis(); }); window.addEventListener('blur', stopActiveNavigation); window.addEventListener('pagehide', () => { clearClickChoice();stopActiveNavigation(); saveStudyNow(); resetTransport(); });
   document.querySelector('.back').onclick = () => { if (window.InstinctaZero.handleAndroidBack()) return; if (native() && native().leaveAnalysis) native().leaveAnalysis(); };
-  document.querySelectorAll('.actions button').forEach(button => { const action = button.dataset.action; if (action === 'flip') button.onclick = flipBoard; else if (action === 'mainline') button.onclick = returnToMainline; else if (action === 'prev' || action === 'next') bindRepeatingNavigation(button, () => action === 'prev' ? cursor.parent : mainlineChild(cursor)); else button.onclick = () => { const target = action === 'settings' ? (tab === 'book' ? 'bookSettings' : tab === 'repertoire' ? 'repertoireSettings' : 'settings') : 'study'; if (panelView === target) closePanelView(); else openPanelView(target); }; });
+  document.querySelectorAll('[data-action]').forEach(button => { const action = button.dataset.action; if(action==='first')button.onclick=()=>restore(root); else if(action==='last')button.onclick=()=>{let end=cursor;while(mainlineChild(end))end=mainlineChild(end);restore(end);}; else if (action === 'flip') button.onclick = flipBoard; else if (action === 'mainline') button.onclick = returnToMainline; else if (action === 'prev' || action === 'next') bindRepeatingNavigation(button, () => action === 'prev' ? cursor.parent : mainlineChild(cursor)); else button.onclick = () => { const target = action === 'settings' ? (tab === 'book' ? 'bookSettings' : tab === 'repertoire' ? 'repertoireSettings' : 'settings') : 'study'; if (panelView === target) closePanelView(); else openPanelView(target); }; });
   // An overlay only: never change Chessground's pieces, hit targets, or arrow geometry.
   const repertoireMarker = document.createElement('div');
   repertoireMarker.className = 'repertoire-book-marker';

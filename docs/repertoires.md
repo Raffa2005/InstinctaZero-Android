@@ -17,7 +17,7 @@ match the derived SQLite index before it can be downloaded.
    Symmetrical English for Black is available through the same **Update from PC**
    action on v0.7.5; no new APK is needed. Choose it separately or combine it with
    other repertoires. The existing selections, edits and Undo survive the update.
-2. Tap the bottom settings gear again to return to moves. There is no chooser
+2. Close settings to return to moves. There is no chooser
    on subsequent opens. Selections survive restarts; new games inherit your latest
    selection, while existing game-specific choices (including none) remain separate.
 3. The gear holds all selection controls. **Combined** shows each move once;

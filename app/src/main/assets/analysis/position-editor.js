@@ -72,7 +72,28 @@
     let state=parse(START),tool='move',page='pieces',black=false,opened=false,ground=null,undo=[],notice='',fenError=false,gesture=null;
     const icon=(code)=>'<span class="fa" aria-hidden="true">&#x'+code+';</span>';
     const el=document.createElement('section');el.id='position-editor';el.hidden=true;el.setAttribute('aria-label','Board editor');
-    el.innerHTML='<header class="pe-head"><button data-pe-close aria-label="Cancel position editing">‹</button><strong>Board editor</strong><button data-pe-flip aria-label="Flip editor board" title="Flip view only">'+icon('f021')+'</button></header><div class="pe-board-wrap cburnett orientation-white"><div class="board pe-board"></div><div class="pe-squares"></div></div><nav class="pe-tabs" aria-label="Editor tabs"><button data-pe-tab="pieces">Pieces</button><button data-pe-tab="state">State</button><button data-pe-tab="fen">FEN</button></nav><div class="pe-panel"></div><div class="pe-status" role="status"></div><footer class="pe-footer"><button data-pe-close>Cancel</button><button data-pe-analyse>Analyse position</button></footer>';
+    el.innerHTML=`
+      <header class="pe-head">
+        <button data-pe-close aria-label="Cancel position editing" class="fa">&#xf060;</button>
+        <div class="game-title"><strong>Board editor</strong><small data-pe-side></small></div>
+        <button data-pe-flip aria-label="Flip editor board" title="Flip view only">
+          <svg viewBox="0 0 24 24"><path d="M5 8h14l-4-4M19 16H5l4 4"/></svg> Flip
+        </button>
+      </header>
+      <div class="pe-board-wrap cburnett orientation-white">
+        <div class="board pe-board"></div><div class="pe-squares"></div>
+      </div>
+      <nav class="pe-tabs" aria-label="Editor tabs">
+        <button data-pe-tab="pieces">Pieces</button>
+        <button data-pe-tab="state">State</button>
+        <button data-pe-tab="fen">FEN</button>
+      </nav>
+      <div class="pe-panel"></div>
+      <div class="pe-status" role="status"></div>
+      <footer class="pe-footer">
+        <button data-pe-undo><span class="fa" aria-hidden="true">&#xf0e2;</span> Undo</button>
+        <button data-pe-analyse>Analyse position</button>
+      </footer>`;
     document.body.appendChild(el);
     const board=el.querySelector('.pe-board'),wrap=el.querySelector('.pe-board-wrap'),panel=el.querySelector('.pe-panel'),squares=el.querySelector('.pe-squares');
     const save=()=>api.saveDraft?.(JSON.stringify({fen:fen(state),black}));
@@ -127,17 +148,20 @@
     board.addEventListener('contextmenu',e=>e.preventDefault());
     function resize(){if(ground)requestAnimationFrame(()=>{ground.setBounds(board.getBoundingClientRect());ground.redrawSync();});}
     function status(){const result=validate(state);el.querySelector('.pe-status').textContent=notice||result.error||'';el.querySelector('.pe-status').classList.toggle('invalid',!!result.error);el.querySelector('[data-pe-analyse]').disabled=!!result.error||fenError;}
-    function sync(){if(ground){ground.set({fen:placement(state),orientation:black?'black':'white',lastMove:null});ground.selectSquare(null);}wrap.classList.toggle('orientation-black',black);wrap.classList.toggle('orientation-white',!black);save();render();resize();}
+    function sync(){if(ground){ground.set({fen:placement(state),orientation:black?'black':'white',lastMove:null});ground.selectSquare(null);}wrap.classList.toggle('orientation-black',black);wrap.classList.toggle('orientation-white',!black);if(save()===false)notice="Draft not saved. Check free space.";render();resize();}
     function render(){
       el.classList.toggle('pe-fen-view',page==='fen');
       el.querySelectorAll('[data-pe-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.peTab===page));
+      el.querySelector('[data-pe-side]').textContent=(state.turn==='w'?'White':'Black')+' to move';
+      const undoButton=el.querySelector('[data-pe-undo]');
+      undoButton.disabled=!undo.length;
+      undoButton.onclick=()=>{state=parse(undo.pop());notice='';fenError=false;sync();};
       squares.innerHTML='';
       for(let i=0;i<64;i++){const file=black?7-i%8:i%8,rank=black?1+Math.floor(i/8):8-Math.floor(i/8),sq=String.fromCharCode(97+file)+rank,b=document.createElement('button');b.setAttribute('aria-label',sq);b.onclick=()=>tapSquare(sq,ground.state.selected);squares.appendChild(b);}
       if(page==='pieces') {
-        panel.innerHTML='<div class="pe-palette">'+[...'KQRBNPkqrbnp'].map(p=>'<button data-pe-piece="'+p+'" aria-label="'+(p===p.toUpperCase()?'White ':'Black ')+roles[p.toLowerCase()]+'" aria-pressed="'+(tool===p)+'" class="'+(tool===p?'selected':'')+'"><img alt="" src="pieces/'+(p===p.toUpperCase()?'w':'b')+p.toUpperCase()+'.svg"></button>').join('')+'</div><div class="pe-tools">'+[['data-pe-tool="move"','f047','Move'],['data-pe-tool="erase"','f12d','Erase'],['data-pe-undo','f0e2','Undo'],['data-pe-clear','f1f8','Clear'],['data-pe-reset','f01e','Reset']].map(([attr,code,label])=>'<button '+attr+' aria-label="'+label+'">'+icon(code)+'<small>'+label+'</small></button>').join('')+'<button data-pe-reverse aria-label="Reverse coordinates" title="Rotate the pieces 180°, not the view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7a8 8 0 0 1 14-1m0-4v4h-4M19 17a8 8 0 0 1-14 1m0 4v-4h4"/><path d="M9 9h6v6H9z"/></svg><small>Reverse</small></button></div>';
+        panel.innerHTML='<div class="pe-palette">'+[...'KQRBNPkqrbnp'].map(p=>'<button data-pe-piece="'+p+'" aria-label="'+(p===p.toUpperCase()?'White ':'Black ')+roles[p.toLowerCase()]+'" aria-pressed="'+(tool===p)+'" class="'+(tool===p?'selected':'')+'"><img alt="" src="pieces/'+(p===p.toUpperCase()?'w':'b')+p.toUpperCase()+'.svg"></button>').join('')+'</div><div class="pe-tools">'+[['data-pe-tool="move"','f047','Move'],['data-pe-tool="erase"','f12d','Erase'],['data-pe-clear','f1f8','Clear'],['data-pe-reset','f01e','Reset']].map(([attr,code,label])=>'<button '+attr+' aria-label="'+label+'">'+icon(code)+'<small>'+label+'</small></button>').join('')+'<button data-pe-reverse aria-label="Reverse coordinates" title="Rotate the pieces 180°, not the view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7a8 8 0 0 1 14-1m0-4v4h-4M19 17a8 8 0 0 1-14 1m0 4v-4h4"/><path d="M9 9h6v6H9z"/></svg><small>Reverse</small></button></div>';
         panel.querySelectorAll('[data-pe-piece]').forEach(b=>b.onclick=()=>{tool=tool===b.dataset.pePiece?'erase':b.dataset.pePiece;ground.cancelMove();render();});
         panel.querySelectorAll('[data-pe-tool]').forEach(b=>{b.classList.toggle('selected',b.dataset.peTool===tool);b.setAttribute('aria-pressed',String(b.dataset.peTool===tool));b.onclick=()=>{tool=b.dataset.peTool;ground.cancelMove();render();};});
-        panel.querySelector('[data-pe-undo]').disabled=!undo.length;panel.querySelector('[data-pe-undo]').onclick=()=>{state=parse(undo.pop());notice='';sync();};
         panel.querySelector('[data-pe-clear]').onclick=()=>{stash();state=parse('8/8/8/8/8/8/8/8 w - - 0 1');tool='K';sync();};
         panel.querySelector('[data-pe-reset]').onclick=()=>{stash();state=parse(START);tool='move';sync();};
         panel.querySelector('[data-pe-reverse]').onclick=()=>{ground.cancelMove();stash();reverseCoordinates(state);notice='Pieces rotated 180°. Check castling and en-passant in State.';sync();};

@@ -109,6 +109,7 @@ try{for(const [width,height] of [[360,640],[390,780],[412,844]]){
  await page.reload();await page.evaluate(()=>window.InstinctaZero.setAnalysisActive(true));
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('position')).initialFen),'4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 17');
  await page.getByRole('button',{name:'More',exact:true}).tap();await page.getByRole('button',{name:'New / reset',exact:true}).tap();
+ await page.getByRole('button',{name:'Reset',exact:true}).tap();
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('position')).editedPosition),true);
  assert.equal(await page.evaluate(()=>localStorage.getItem('source')),original,'Reset in position workspace must not reset the original game');
  await page.getByRole('button',{name:'More',exact:true}).tap();await page.getByRole('button',{name:'Return to saved board',exact:true}).tap();

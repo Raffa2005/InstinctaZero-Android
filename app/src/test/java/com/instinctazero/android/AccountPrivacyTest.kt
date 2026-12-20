@@ -106,6 +106,38 @@ class AccountPrivacyTest {
         assertFalse(activity.privacy.enabled);assertTrue(text(root(activity)).contains("SecretOwner"))
         views(root(activity)).filterIsInstance<Switch>().single().isChecked=true;privateText(root(activity));controller.recreate();assertTrue(controller.get().privacy.enabled);privateText(root(controller.get()));controller.pause().stop().destroy()
     }
+    @Test fun visibleGamesIncludeDatesClocksAndRatingsAndPhonePairingFits() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity=controller.get()
+        val games=JSONArray()
+        for ((i,result) in listOf("1-0","0-1","1/2-1/2").withIndex()) {
+            games.put(JSONObject().put("id","Fixture$i")
+                .put("white",JSONObject().put("name","SecretOwner").put("rating",2101))
+                .put("black",JSONObject().put("name","Guest"+i).put("rating",1987))
+                .put("analyzable",true).put("rated",true).put("result",result)
+                .put("status","mate").put("variant","standard").put("speed","blitz")
+                .put("clock",JSONObject().put("initial",180).put("increment",2))
+                .put("last_move_at_ms",1700000000000L-i*3600000L)
+                .put("preview_fen","r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R"))
+        }
+        activity.onArchivePayload(JSONObject().put("account","SecretOwner").put("games",games).put("total",3),null)
+        call(activity,"showGamesScreen")
+        snapshot(root(activity),"archive",360,640)
+        val labels=text(root(activity))
+        for (label in listOf("2101","1987","3+2","Checkmate. You won.","Draw.",
+            java.text.DateFormat.getDateInstance(java.text.DateFormat.SHORT).format(java.util.Date(1700000000000L)))) {
+            assertTrue(labels,labels.contains(label))
+        }
+        PrivacyBridgeShadow.state=JSONObject()
+        call(activity,"showProfileScreen")
+        views(root(activity)).first { it.contentDescription=="Pair PC" }.performClick()
+        snapshot(root(activity),"pair",341,543)
+        val pair=views(root(activity)).single { it.contentDescription=="Pair" }
+        assertFalse(pair.isEnabled)
+        for (character in "ABCD2345") views(root(activity)).first { it.contentDescription==character.toString() }.performClick()
+        assertTrue(pair.isEnabled)
+        controller.pause().stop().destroy()
+    }
     @Test fun libraryOriginalNameNeedsExplicitRevealAndIsNeverSavedAsAnAlias() {
         val privacy=AccountPrivacy(context.getSharedPreferences("display_privacy",Context.MODE_PRIVATE));privacy.remember("SecretOwner");privacy.setEnabled(true)
         val state=RepertoireLibraryState().apply { editing=true;id="local1";name="SecretOwner English" }

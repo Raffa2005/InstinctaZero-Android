@@ -1,6 +1,6 @@
 # Board editor
 
-Open **Board editor** from Home/the sidebar to resume the last setup draft, or
+Open **Board editor** from Home to resume the last setup draft, or
 **More → Board editor** on an analysis board to start from its current position.
 
 - Choose a palette piece and tap squares to place it. Tapping an identical piece

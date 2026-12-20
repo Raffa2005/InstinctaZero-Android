@@ -1,8 +1,7 @@
 # Privacy mode
 
-Enable **Privacy mode** in **Account / PC**, on Home below Connection, or in the
-sidebar. Disable the same switch to show real identities again. The control
-explicitly labels the on/off behavior. The choice persists on this phone and is
+Enable **Privacy mode** in **Account / PC** or on Home. Disable the same
+switch to show real identities again. The choice persists on this phone and is
 available before connecting to the PC.
 
 The account is shown as **Player**; the other player as **Opponent**, regardless
@@ -42,7 +41,7 @@ from credentials/game data; no bearer token enters the display policy.
 
 ## Surface audit and verification
 
-- Native Home, sidebar, account selection/profile text, pairing errors, Games
+- Native Home, account selection/profile text, pairing errors, Games
   heading, game matchups/ratings/results and unavailable-game messages use the
   presentation policy before views are attached.
 - The current app has only the static InstinctaZero logo, not account avatars.

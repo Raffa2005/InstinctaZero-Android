@@ -1,6 +1,14 @@
 # InstinctaZero Android
 
-**0.8.20:** Use the existing **analysis gear → Leela / Stockfish** for engine selection, independent PV counts, Leela nodes and Stockfish depth. The engine tab keeps Stockfish above Leela with independently scrollable lines. Default CI runs quick checks; trigger **Repertoire workspace** manually for the full device-layout and native matrix.
+**0.9.0 · Android preview.** Install over InstinctaZero with Android's **Update** action. Do not uninstall or clear storage. This uses the existing package, signing identity, pairing and local data formats. No new PC setup or library download is required for an existing installation.
+
+Tap the miniature on Home to resume analysis. **Board editor** resumes your draft;
+**More → Board editor** starts from the position in front of you. **Games**,
+**Repertoire library**, **Repertoire board**, **Account / PC** and **Preferences**
+are separate destinations. Set engine lines independently in Preferences;
+the depth slider applies only to the phone. PC Stockfish runs without a phone-imposed depth cap.
+
+<img src="docs/preview-0.9/home.png" alt="Home and resume board" width="216"> <img src="docs/preview-0.9/editor.png" alt="Board editor with a saved draft" width="216"> <img src="docs/preview-0.9/repertoire.png" alt="Repertoire coverage marker and expandable note" width="216">
 
 Open **Analysis board → settings gear** for independent Leela, PC Stockfish 19, and phone Stockfish 19 controls. Phone Lite (~1.9 MB) and Full (~99 MB) are optional single-threaded [Stockfish.js 19 downloads](https://github.com/nmrugg/stockfish.js/releases/tag/v19.0.1), not APK contents. Once installed they run offline in a local worker. Off retains the download. Full needs more memory. When several engines return lines, arrows use Leela first, then PC Stockfish, then phone Stockfish. Stockfish alternatives are weighted by evaluation, not visits. Tapping an arrow's destination uses that displayed root move, including an inherited reply.
 
@@ -15,7 +23,7 @@ For GitHub-only repertoire performance work, start with the
 It includes the source-index builder, synthetic data generator and offline tests.
 No private books, account access, production server or signing keys are needed.
 
-Version **0.8.4** adds **Privacy mode** on Home, in the sidebar and in **Account / PC**.
+**Privacy mode** is available on Home and in **Account / PC**.
 Switch it on to display your account as **Player**, hide other player names and
 ratings, and conceal account-bearing text in the mobile UI. It remembers your
 choice, including offline and after restarting. Actual accounts, synchronization,
@@ -29,7 +37,7 @@ icons and readable coordinates keep setup simple. **Reverse** rotates the actual
 position 180° to correct entry from the wrong side; **Flip** changes only the view.
 Reverse is undoable. This update needs no PC restart, re-pairing or data download.
 
-**Board editor** is on Home, in the sidebar, and under More
+**Board editor** is on Home and under More
 on the analysis board. Place, move or erase pieces; set the turn, castling and
 en-passant state; paste/import or copy a FEN. Invalid setups explain what needs
 fixing before analysis. Drafts are retained on this phone.
@@ -77,7 +85,7 @@ author cutoffs remain distinct from the phone's position-based book coverage.
 The board, arrows, mainline navigation and portrait configuration remain unchanged
 from the simple version. This is not a return of the reverted multi-study redesign.
 
-Open **Repertoire board** from Home or the side menu. The settings gear contains the
+Open **Repertoire board** from Home. The settings gear contains the
 one-time download, repertoire selection, combined/individual view, and book-marker
 toggle. Saved choices open directly into moves; new games inherit your latest
 selection, while existing per-game choices remain separate. Tap a comment bubble
@@ -102,17 +110,14 @@ board, earlier edits, other repertoires or source files. The control names the
 affected repertoire. It records new edits from v0.7.3 onward; earlier versions
 did not save undo history. There is one undo step, not an undo/redo stack.
 
-Menus use quieter warm accents, rounded touch controls and short tab transitions.
 No local PGN files, archived game PGNs, pairing or PC annotations are modified.
 
-It opens on a native Home screen; Analysis opens at the standard starting
-position and provides a legal interactive board, local variation tree, live
-Leela lines and arrows, opening-book results, and move navigation. The
-evaluation-chart tab is intentionally blank in this release.
+The first analysis starts at the standard initial position. Subsequent sessions
+restore the local board, orientation, current branch and selected panel.
 
-The app pairs with one InstinctaZero PC using a short-lived code. It does not
-sign into Lichess directly or contain a Lichess token. Instead, pairing signs the
-phone into the analysis PC. The selected Lichess account is then independent of
+The app pairs with one InstinctaZero PC using a short-lived code. This is
+independent of the optional phone authorization for direct Explorer access.
+The selected Lichess account is independent of
 that PC pairing: accounts already authorized in separate InstinctaZero browser
 sessions can be switched from Account / PC without re-pairing the phone. The PC
 synchronizes only the selected account's completed-game archive. Games have their own native screen and are
@@ -170,14 +175,14 @@ account has an ongoing game.
 - The former board-size control is now a distinct Return to mainline button.
   From a variation it jumps to the nearest intersection where that branch
   diverged; the ordinary Forward button then follows the canonical mainline.
-- Android Back closes the pairing keypad, drawer, or analysis subpanel first;
+- Android Back closes the pairing keypad, open controls or analysis subpanel first;
   then Profile and Analysis return to Home, and Back from Home exits.
 - Menu, settings, board flip, Return to mainline, previous, and next are functional.
   Compact touch-only settings remember CPU/iGPU mode, a discrete node target,
   independent arrow count (1–8), Leela, and arrow visibility. The engine panel scrolls through
   every returned line with visits.
-- The tabs show study information, notation, live Leela analysis, the
-  intentionally blank evaluation chart, and the live opening book. Book rows
+- The tabs show notation, engines, opening book, repertoire and position info.
+  Book rows
   show move share, game count, and White/draw/Black percentages. Its contextual
   gear selects Masters/Lichess plus optional Lichess speed and rating filters.
 - Pairing is kept out of Analysis. Account / PC uses non-editable code slots and
