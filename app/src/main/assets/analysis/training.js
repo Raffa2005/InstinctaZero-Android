@@ -125,7 +125,7 @@ window.createOpeningTrainer=function(api){
     send('start',{options,drill,branch:scoped?api.fen():''},next);
   }
   let remaining=[],lesson=null,revealed=null,pendingSave=null;
-  let transition,walking=false,autoPending=false,answerNode=null;
+  let transition,walking=false,autoPending=false,answerNode=null,endMove=null;
   function pause(){
     if(!autoPending)return;
     clearTimeout(transition);autoPending=false;paint();
@@ -141,7 +141,7 @@ window.createOpeningTrainer=function(api){
       stop();summary=text;paint();return;
     }
     stats=data.stats;card=data;solved=failed=false;message='';
-    remaining=[...card.answers];lesson=remaining.find(a=>a.new);revealed=point=answerNode=null;autoPending=false;
+    remaining=[...card.answers];lesson=remaining.find(a=>a.new);revealed=point=answerNode=endMove=null;autoPending=false;
     const steps=api.position(card);
     function follow(){
       if(!steps.length){
@@ -155,7 +155,7 @@ window.createOpeningTrainer=function(api){
   }
   function stop(){
     ++serial;cancelTransition();
-    card=point=answerNode=null;remaining=[];pendingSave=null;busy=message='';failed=saving=solved=false;revealed=null;
+    card=point=answerNode=endMove=null;remaining=[];pendingSave=null;busy=message='';failed=saving=solved=false;revealed=null;
     request({action:'training_stop'},()=>{});
     branch=false;api.arrows();api.refresh();refreshStats();paint();
   }
@@ -189,6 +189,11 @@ window.createOpeningTrainer=function(api){
       controls=stopButton+prompt+(failed?btn('save-review','Save review'):study+(
         manual?btn('next','Next',saving?'disabled':''):''));
     }
+    // Feedback belongs to this attempt, never to a position visited while studying it.
+    const result=!card || busy || failed ? '' :
+      revealed && api.current()===point ? 'miss' :
+      solved && !lesson && api.current()===answerNode ? 'correct' : '';
+    if(tools.dataset.result!==result)tools.dataset.result=result;
     if(controls!==lastTools)tools.innerHTML=lastTools=controls;
     const count=card?(drill?'Drill':'Review')+' · '+(card.total-card.index-Number(solved && !remaining.length))+' left':status || 'Training';
     api.caption(count);
@@ -216,6 +221,7 @@ window.createOpeningTrainer=function(api){
     // Only unaided recall reaches this path, never a guided introduction.
     const answer=remaining.shift();
     revealed=answer.uci;
+    endMove=answer.lineEnd?answer.uci:null;
     message='Missed · '+answer.san;
     api.arrows();
     saveAnswer(answer.uci,false,()=>{});
@@ -235,6 +241,7 @@ window.createOpeningTrainer=function(api){
     if(!answer){miss();return false;}
     remaining=remaining.filter(a=>a!==answer);
     solved=true;
+    endMove=answer.lineEnd?uci:null;
     const mode=options.continueMode;
     autoPending=mode==='always' || (mode!=='off' && !answer.new && !answer.lineEnd);
     message='✓ '+answer.san+(!autoPending && answer.lineEnd?' · End of line':'');
@@ -244,7 +251,7 @@ window.createOpeningTrainer=function(api){
     return true;
   }
   function continueQuestion(){
-    autoPending=false;answerNode=null;
+    autoPending=false;answerNode=endMove=null;
     if(!remaining.length){advance();return;}
     solved=false;lesson=remaining.find(a=>a.new);revealed=null;message='';
     returnToQuestion();
@@ -272,7 +279,7 @@ window.createOpeningTrainer=function(api){
   }
   function close(home=false,library=false){
     const wasHome=origin.home;
-    clearTimeout(timer);cancelTransition();serial++;origin=null;card=branch=point=answerNode=pendingSave=null;dismiss();
+    clearTimeout(timer);cancelTransition();serial++;origin=null;card=branch=point=answerNode=endMove=pendingSave=null;dismiss();
     request({action:'training_close'},()=>{});
     app.classList.remove('practising');
     api.restore(home || wasHome,library);
@@ -340,6 +347,10 @@ window.createOpeningTrainer=function(api){
     get locked(){return !!(walking || card && (saving || failed || busy));},
     get arrow(){return card && !solved && api.current()===point?revealed || lesson?.uci:null;},
     get feedback(){return !!revealed;},
+    get atEnd(){
+      const node=api.current();
+      return !!endMove && node.parent===point && api.uci(node)===endMove;
+    },
     get showEngine(){return !draft && api.tab()==='engine';},
     get ids(){return card?card.reps:options.ids || [];},
     get question(){return !!card && !solved;}};

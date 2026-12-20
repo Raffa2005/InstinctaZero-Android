@@ -41,6 +41,10 @@
 .practising .practice-tools{display:flex;flex:none;align-items:center;padding:6px 10px 8px;gap:8px;color:#eee;background:#263639}
 .practice-tools>span{font-size:14px;min-width:0;flex:1;padding-left:4px;line-height:1.3}
 .practice-tools button{flex:auto}
+.practice-tools[data-result=correct]{background:#17553c;color:#edfff3;--feedback:#a2e8b3}
+.practice-tools[data-result=miss]{background:#762f34;color:#fff4f1;--feedback:#ffb1a7}
+.practice-tools[data-result]:not([data-result=""]) [data-train=next]{background:var(--feedback)}
+.practice-tools[data-result]:not([data-result=""]) [data-train=stop]{background:#0002;color:inherit}
 .practice-tools>span~button{flex:none;padding:0 13px;font-size:14px}
 .practice-tools>span+button:last-child{min-width:35%}
 .practising .actions button{width:20%}

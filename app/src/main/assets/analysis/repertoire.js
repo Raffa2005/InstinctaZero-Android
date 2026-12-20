@@ -60,7 +60,12 @@
       const kind=['theory','transposition','info-transposition','information'].find(k=>kinds.includes(k));
       const active = facts.filter(rep => rep.theory);
       if(suspended){api.marker?.('',false);return;}
-      api.marker?.(markerEnabled() && api.hasMoves() && kind ? kind : '', facts.length===ids.length && active.length>0 && active.every(rep=>rep.end_of_line));
+      // The exercise can finish before the source course ends. Its accepted
+      // answer is known even before the asynchronous position notes arrive.
+      const finish=api.trainingEnd?.();
+      const badge=kind || (finish?'theory':'');
+      api.marker?.(markerEnabled() && api.hasMoves() ? badge : '', !!finish ||
+        (facts.length===ids.length && active.length>0 && active.every(rep=>rep.end_of_line)));
     }
     function rememberMarkers(data,edge=incoming(api.context())) {
       for(const rep of data)if(rep.arrival!=null && edge)arrivals.set(rep.id+'|'+edge,arrival(rep));
