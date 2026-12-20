@@ -6,7 +6,7 @@
   const icon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v15M3 4c4-1 6 0 9 2 3-2 5-3 9-2v14c-4-1-6 0-9 2-3-2-5-3-9-2Z"/></svg>';
   window.createRepertoirePanel = function (api) {
     const pending = new Map();
-    let muted=new Set();
+    let muted=new Set(),studyNote=null;
     let catalog = [], catalogReady = false, installed = false, settings = {}, results = [], error = '', busy = false;
     let help = false, adjusting = null, expanded = '', generation = 0, lookupId = null, commentEditor = null, addedTo = '';
     const cache = new Map();
@@ -168,6 +168,7 @@
       stopLookup();
       const current = generation;
       const context = api.context(), ids = selected(), key = cacheKey(context,ids), cached = cache.get(key);
+      studyNote=api.studyNote?.();
       results = cached?.data || []; adjusting = null; expanded = ''; addedMessage = ''; updateMarker();
       api.render(); // Clear old play/edit targets; known markers appear before the native call.
       const needIntersection=api.repertoireVisible?.() && !results.every(rep=>Number.isInteger(rep.intersection));
@@ -333,8 +334,12 @@
       const ended = visible().filter(rep => rep.end_of_line);
       if (ended.length) content += '<div class="rep-end" role="status"><span class="fa" aria-hidden="true">&#xf11e;</span><span>End of line' + (ended.length < visible().length ? '<small>' + escape(ended.map(rep => rep.name).join(' · ')) + '</small>' : '') + '</span></div>';
       const currentComments = commentList(visible().map(rep => ({rep,move:rep})));
-      if (currentComments.length) content += '<button class="rep-current-note" data-rep-comment="current" aria-expanded="' + (expanded === 'current') + '" aria-label="' + (api.hasMoves() ? 'Comment on played move' : 'Comment on position') + '"><span class="fa" aria-hidden="true">&#xf075;</span><span>' + escape(currentComments[0].text) + '</span><span aria-hidden="true">' + (expanded === 'current' ? '−' : '+') + '</span></button>' + (expanded === 'current' ? '<div class="rep-comments">' + commentsHtml(currentComments) + commentActions(visible().filter(rep => rep.known || rep.theory).map(rep => ({rep,move:rep}))) + '</div>' : '');
       const moves = rows();
+      // Wait for this position's full lookup, not a projected child with no move notes yet.
+      if(studyNote && results.length && !results.some(rep=>rep.pending)){
+        expanded=moves.some(row=>row.uci===studyNote && row.comments.length)?studyNote:currentComments.length?'current':'';
+      }
+      if (currentComments.length) content += '<button class="rep-current-note" data-rep-comment="current" aria-expanded="' + (expanded === 'current') + '" aria-label="' + (api.hasMoves() ? 'Comment on played move' : 'Comment on position') + '"><span class="fa" aria-hidden="true">&#xf075;</span><span>' + escape(currentComments[0].text) + '</span><span aria-hidden="true">' + (expanded === 'current' ? '−' : '+') + '</span></button>' + (expanded === 'current' ? '<div class="rep-comments">' + commentsHtml(currentComments) + commentActions(visible().filter(rep => rep.known || rep.theory).map(rep => ({rep,move:rep}))) + '</div>' : '');
       if(visible().some(rep=>(rep.moves || []).some(move=>move.recommendation==='unassigned')))content+='<p class="rep-hint">No main recommendation selected.</p>';
       for (const row of moves) {
         content += '<div class="rep-move"><button data-rep-play="' + escape(row.uci) + '"><b>' + escape(row.best.move.san) + '</b>' + badge(row.best.move,row.entries) + '</button>' +
@@ -376,6 +381,11 @@
     }
     function editMove(rep, move) { api.settings(); adjusting = {rep,move}; api.render(); }
     function bind(panel) {
+      if(studyNote && results.length && !results.some(rep=>rep.pending)){
+        const target=panel.querySelector('[data-rep-comment][aria-expanded="true"]')?.closest('.rep-move,.rep-current-note');
+        panel.scrollTop=target?panel.scrollTop+target.getBoundingClientRect().top-panel.getBoundingClientRect().top:0;
+        studyNote=null;
+      }
       const input = panel.querySelector?.('[data-rep-comment-input]');
       if (input) input.oninput = () => { if(commentEditor) commentEditor.text=input.value; };
       panel.querySelectorAll('[data-rep-select]').forEach(el => el.onclick = () => {

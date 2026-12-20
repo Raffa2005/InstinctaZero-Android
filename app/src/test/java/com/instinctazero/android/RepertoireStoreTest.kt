@@ -74,8 +74,17 @@ class RepertoireStoreTest {
         val first=engine.handle(start)
         assertEquals("e2e4",first.getString("answer"))
         val grade=JSONObject().put("action","training_grade").put("token",first.getString("token")).put("uci","e2e4").put("correct",true)
+        assertFalse(engine.handle(grade.put("correct",false)).has("due"))
+        assertEquals(time+600_000L,engine.handle(grade.put("correct",true)).getLong("due"))
         assertEquals(time+600_000L,engine.handle(grade).getLong("due"))
-        assertEquals(time+600_000L,engine.handle(grade).getLong("due"))
+        SQLiteDatabase.openDatabase(File(context.filesDir,"opening-reviews.sqlite").path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
+            db.rawQuery("SELECT source,correct FROM attempts",null).use { rows ->
+                assertTrue(rows.moveToFirst())
+                assertEquals("introduction",rows.getString(0))
+                assertTrue(rows.isNull(1))
+                assertFalse(rows.moveToNext())
+            }
+        }
         val second=engine.handle(JSONObject().put("action","training_next").put("token",first.getString("token")))
         assertEquals("g1f3",second.getString("answer"))
         assertEquals("e7e5",second.getString("last"))

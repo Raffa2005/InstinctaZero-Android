@@ -499,6 +499,10 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
         val move=q.getString("uci")
         val matched=question.answers.getValue(move)
         val correct=q.getBoolean("correct")
+        // A shown answer is a lesson, not a recall attempt. Exploring before
+        // playing it must leave both the history and its new status untouched.
+        val guided=matched.none { it.key in progress }
+        if(guided && !correct)return JSONObject().put("stats",stats.json())
         val now=clock()
         val updates=hashMapOf<String,ReviewSchedule>()
         database().use { db ->
@@ -506,11 +510,10 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
             try {
                 for(card in matched){
                     val old=progress[card.key]
-                    val guided=old==null && matched.none { it.key in progress }
                     val path=card.before.path().joinToString(" "){it.uci}
                     val attempt=token()+"|"+card.key
                     db.execSQL("INSERT OR IGNORE INTO attempts VALUES(?,?,?,?,?,?)",
-                        arrayOf<Any>(attempt,card.key,now,if(correct && !guided)1 else 0,path,if(guided)"introduction" else "move"))
+                        arrayOf<Any?>(attempt,card.key,now,if(guided)null else if(correct)1 else 0,path,if(guided)"introduction" else "move"))
                     if(!db.compileStatement("SELECT changes()").use { it.simpleQueryForLong()>0 })continue
                     val next=ReviewSchedule.next(old,now,correct).let {
                         if(guided)it.copy(due=now+600_000L) else it

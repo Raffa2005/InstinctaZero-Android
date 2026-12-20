@@ -1396,6 +1396,7 @@
   repertoirePanel = window.createRepertoirePanel ? window.createRepertoirePanel({
     isActive:() => analysisActive && !gameLoading && !editingPosition(),
     trainingIds:()=>trainingOrigin?practice.ids:null,
+    studyNote:()=>trainingOrigin && tab==='repertoire'?practice.studyNote():null,
     trainingChanged:()=>{if(trainingOrigin)practice.changed();},
     key:() => studyContext.gameId || studyContext.course?.rep || (studyContext.repertoireId && 'board:'+studyContext.repertoireId),
     course:()=>{const id=studyContext.course?.rep || studyContext.repertoireId;return id?[id]:null;},
@@ -1470,6 +1471,7 @@
     safe,request:repertoirePanel.request,archived:repertoirePanel.archived,
     privateText:privacy.text,current:()=>cursor,tab:()=>tab,
     atStart:()=>cursor===root && root.fen===START_FEN,fen:()=>repertoireContext().fen,
+    study:()=>setTab('repertoire'),
     stats:()=>setTab('progress'),panel,showStats:()=>tab==='progress' && !panelView,arrows:()=>renderArrows(engine.lines),refresh:()=>{if(tab==='repertoire')repertoirePanel.refresh();},
     caption(text){
       if(tab!=='engine'){sfScore.hidden=true;title.hidden=false;title.textContent=text;}

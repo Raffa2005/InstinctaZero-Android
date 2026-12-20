@@ -124,7 +124,7 @@ window.createOpeningTrainer=function(api){
     busy='Preparing…';paint();
     send('start',{options,drill,branch:scoped?api.fen():''},next);
   }
-  let remaining=[],revealed=null,pendingSave=null;
+  let remaining=[],lesson=null,revealed=null,pendingSave=null;
   let transition,walking=false,autoPending=false,answerNode=null;
   function pause(){
     if(!autoPending)return;
@@ -141,7 +141,7 @@ window.createOpeningTrainer=function(api){
       stop();summary=text;paint();return;
     }
     stats=data.stats;card=data;solved=failed=false;message='';
-    remaining=[...card.answers];revealed=point=answerNode=null;autoPending=false;
+    remaining=[...card.answers];lesson=remaining.find(a=>a.new);revealed=point=answerNode=null;autoPending=false;
     const steps=api.position(card);
     function follow(){
       if(!steps.length){
@@ -179,14 +179,15 @@ window.createOpeningTrainer=function(api){
       controls=btn('all-start',label+' all')+(api.atStart()?'':btn('branch',label+' branch'));
     }else{
       const count=card.answers.length>1 ? remaining.length+' to play' : '';
-      const feedback=failed?'Not saved':message || (remaining.some(a=>a.new)?(count?'New · '+count:'New move'):count || (card.fen.split(' ')[1]==='w'?'White to move':'Black to move'));
+      const feedback=failed?'Not saved':message || (lesson?'Learn '+lesson.san:count || (card.fen.split(' ')[1]==='w'?'White to move':'Black to move'));
       const resume=answerNode || point;
       const away=resume && api.current()!==resume;
       const prompt=away && !failed ? btn('resume',icon('f0e2')+' Back to training') :
         '<span role="status">'+safe(feedback)+'</span>';
       const manual=revealed || (solved && !autoPending);
-      controls=stopButton+prompt+(failed?btn('save-review','Save review'):
-        manual?btn('next','Next',saving?'disabled':''):'');
+      const study=studyNote() && api.tab()!=='repertoire' && !autoPending ? btn('study',icon('f075')+' Study') : '';
+      controls=stopButton+prompt+(failed?btn('save-review','Save review'):study+(
+        manual?btn('next','Next',saving?'disabled':''):''));
     }
     if(controls!==lastTools)tools.innerHTML=lastTools=controls;
     const count=card?(drill?'Drill':'Review')+' · '+(card.total-card.index-Number(solved && !remaining.length))+' left':status || 'Training';
@@ -206,32 +207,32 @@ window.createOpeningTrainer=function(api){
       stats=data.stats;done();paint();
     });
   }
-  function reveal(reason){
-    if(revealed || solved || !remaining.length)return;
-    const answer=remaining.find(a=>a.new) || remaining[0];
-    remaining=remaining.filter(a=>a!==answer);
+  function studyNote(){
+    if(!card || !lesson || revealed)return null;
+    if(solved)return api.current()===answerNode?'current':null;
+    return api.current()===point?lesson.uci:null;
+  }
+  function miss(){
+    // Only unaided recall reaches this path, never a guided introduction.
+    const answer=remaining.shift();
     revealed=answer.uci;
-    message=reason+answer.san;
-    // The board stays on the question. Only the exposed answer needs an
-    // earlier review; never score a previously accepted alternative twice.
+    message='Missed · '+answer.san;
     api.arrows();
     saveAnswer(answer.uci,false,()=>{});
     paint();
   }
   function attempt(uci){
     if(!card || solved || api.current()!==point || failed || saving || busy || draft)return;
-    if(revealed){
-      // Analysis remains available after feedback, but a completed answer
-      // cannot be entered a second time on the question board.
-      if(uci!==revealed && card.answers.some(a=>a.uci===uci) && !remaining.some(a=>a.uci===uci))return false;
-      return;
-    }
     const answer=remaining.find(a=>a.uci===uci);
-    if(!answer){
-      const prior=card.answers.find(a=>a.uci===uci);
-      reveal(prior?prior.san+' repeated → ':'Missed · ');
+    if(!answer && uci!==revealed && card.answers.some(a=>a.uci===uci)){
+      if(!revealed)message='Already played · Try another';
+      paint();
       return false;
     }
+    // Exploring an idea is not an attempt while an answer is on the board.
+    // Back to training restores the same arrow and outstanding answers.
+    if(revealed || (lesson && uci!==lesson.uci))return;
+    if(!answer){miss();return false;}
     remaining=remaining.filter(a=>a!==answer);
     solved=true;
     const mode=options.continueMode;
@@ -245,7 +246,7 @@ window.createOpeningTrainer=function(api){
   function continueQuestion(){
     autoPending=false;answerNode=null;
     if(!remaining.length){advance();return;}
-    solved=false;revealed=null;message='';
+    solved=false;lesson=remaining.find(a=>a.new);revealed=null;message='';
     returnToQuestion();
   }
   function returnToQuestion(){
@@ -295,6 +296,7 @@ window.createOpeningTrainer=function(api){
     if(key==='all-start' || key==='branch')return start(key==='branch');
     if(key==='stop')return stop();
     if(key==='save-review')return pendingSave?.();
+    if(key==='study' && studyNote())return api.study();
     if(key==='resume')return resume();
     if(key==='next' && (revealed || solved && !autoPending) && !saving && !failed)return continueQuestion();
     if(key.startsWith('mode-')){draft.continueMode=key.slice(5);selection();return;}
@@ -328,7 +330,7 @@ window.createOpeningTrainer=function(api){
     message=summary=busy='';app.classList.add('practising');
     paint();catalogue();
   },back,close,attempt,paint,choose,dashboard,
-    pause,
+    pause,studyNote,
     played(node){answerNode=node;},
     moved(){
       if(answerNode && api.current()!==answerNode)pause();
@@ -336,7 +338,7 @@ window.createOpeningTrainer=function(api){
     },
     changed(){if(card)stop();else refreshStats();},
     get locked(){return !!(walking || card && (saving || failed || busy));},
-    get arrow(){return card && !solved && api.current()===point?revealed || remaining.find(a=>a.new)?.uci:null;},
+    get arrow(){return card && !solved && api.current()===point?revealed || lesson?.uci:null;},
     get feedback(){return !!revealed;},
     get showEngine(){return !draft && api.tab()==='engine';},
     get ids(){return card?card.reps:options.ids || [];},

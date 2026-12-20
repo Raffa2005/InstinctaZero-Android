@@ -84,6 +84,9 @@
 .practice-tools [data-train=resume]{flex:1;font-size:14px;padding:0 4px;white-space:nowrap}
 .practice-tools [data-train=resume] .fa{margin-right:5px}
 .practice-tools [data-train=resume]+button{flex:none;min-width:24%}
+.practice-tools [data-train=study] .fa{margin-right:4px}
+.practice-tools [data-train=study]+button{min-width:21%}
+.practice-tools:has([data-train=study])>span{font-size:13px}
 #training .initialize{display:block;margin:12px 15px 16px;border-radius:12px;background:#384b4e;color:#9bdbca}
 .seed-confirm{margin:auto 18px;padding:20px;border-radius:18px;background:#384b4e;font:15px/1.5 Noto}
 .seed-confirm strong{font-size:18px}
