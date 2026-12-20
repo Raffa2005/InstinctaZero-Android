@@ -3,7 +3,9 @@
   // Common [%cal]/[%csl] tags and ChessTempo [Gc8-b7] shorthand.
   const colours={G:'#198640',R:'#c82d2b',B:'#1266c5',Y:'#e8ab00',O:'#dd6b1a'};
   function parseHints(value,collect){
-    return String(value || '').replace(/\[(?:(?:%cal|%csl)\s+)?([GRBYO][a-h][1-8](?:-?[a-h][1-8])?(?:\s*,\s*[GRBYO][a-h][1-8](?:-?[a-h][1-8])?)*)\]/g,(_,items)=>{
+    // ChessBase evaluation profile, not prose. Never change the stored PGN.
+    return String(value || '').replace(/\[%evp\s+[+-]?\d+(?:\s*,\s*[+-]?\d+){2,}\s*\]/gi,'')
+      .replace(/\[(?:(?:%cal|%csl)\s+)?([GRBYO][a-h][1-8](?:-?[a-h][1-8])?(?:\s*,\s*[GRBYO][a-h][1-8](?:-?[a-h][1-8])?)*)\]/g,(_,items)=>{
       if(collect)for(const item of items.split(/\s*,\s*/))collect.add(item.replace('-',''));
       return '';
     }).trim();
@@ -22,6 +24,12 @@
     }
     if(svg.innerHTML!==html)svg.innerHTML=html;
   }};
+  window.paintRange=function(input,label){
+    const steps=Number(input.max)-Number(input.min);
+    input.style.setProperty('--played',(steps?100*(Number(input.value)-Number(input.min))/steps:0)+'%');
+    input.style.setProperty('--step',steps>0 && steps<=24?100/steps+'%':'100%');
+    input.setAttribute('aria-valuetext',label);
+  };
   window.previewGestures=function(api){
     const {board,panel}=api;
     let drag=null, preview=null, timer=0, suppress=false;
@@ -54,6 +62,7 @@
       bar.querySelector('[data-keep]').disabled=!index;
       const frame=p.frames[index];
       label.textContent=index+'/'+p.line.length+' '+(frame.san || '');
+      window.paintRange(slider,label.textContent);
       if(p.index!==index){p.index=index;api.preview(frame);}
     }
     bar.querySelector('[data-stop]').onclick=()=>cancel();
@@ -63,14 +72,33 @@
       cancel(false);
       api.commit(moves);
     };
-    // A horizontal scrub can suppress the follow-up compatibility click in WebView.
-    for(const button of bar.querySelectorAll('button')){
-      button.addEventListener('touchend',event=>{
-        const t=event.changedTouches[0];
-        if(!t || !button.contains(document.elementFromPoint(t.clientX,t.clientY)))return;
-        event.preventDefault();button.click();
-      },{passive:false});
+    // WebView can deliver the touch stream without a compatibility click after
+    // switching apps or scrubbing a PV. Activate only a stationary single tap on
+    // the same button. Leave scrolling, long presses and range inputs native.
+    const analysis=panel.closest('.analysis');
+    let tap=null;
+    analysis.addEventListener('touchstart',e=>{
+      const button=e.target.closest('button');
+      tap=null;
+      if(e.touches.length!==1 || !button || button.disabled)return;
+      const t=e.touches[0];
+      tap={button,id:t.identifier,x:t.clientX,y:t.clientY,start:e.timeStamp};
+    },{passive:true,capture:true});
+    function moved(t){
+      return !t || tap.id!==t.identifier || Math.hypot(t.clientX-tap.x,t.clientY-tap.y)>8;
     }
+    analysis.addEventListener('touchmove',e=>{
+      if(tap && (e.touches.length!==1 || moved(e.touches[0])))tap=null;
+    },{passive:true,capture:true});
+    analysis.addEventListener('touchcancel',()=>{tap=null;},true);
+    analysis.addEventListener('touchend',e=>{
+      const t=e.changedTouches[0];
+      const hit=tap && !moved(t) && e.timeStamp-tap.start<470 && tap.button;
+      tap=null;
+      if(!hit || !e.cancelable || e.touches.length || !hit.contains(document.elementFromPoint(t.clientX,t.clientY)))return;
+      e.preventDefault();
+      hit.click();
+    },{passive:false,capture:true});
     slider.oninput=()=>seek(+slider.value);
     function start(event){
       const row=event.target.closest('.pv');
@@ -120,7 +148,12 @@
     panel.addEventListener('click',e=>{
       if(suppress && e.target.closest('.pv')){e.preventDefault();e.stopImmediatePropagation();suppress=false;}
     },true);
-    window.addEventListener('blur',()=>cancel());
+    function interrupt(){
+      const held=drag;
+      tap=flip=null;suppress=false;
+      if(held?.row.hasPointerCapture(held.id))held.row.releasePointerCapture(held.id);
+      cancel();
+    }
     document.addEventListener('pointerdown',e=>{
       if(preview && !bar.contains(e.target) && !e.target.closest('.pv'))cancel();
     },true);
@@ -157,6 +190,6 @@
       event.preventDefault();event.stopPropagation();
       api.flip();
     },{capture:true,passive:false});
-    return {cancel,update,active:()=>!!preview};
+    return {cancel,update,interrupt,active:()=>!!preview};
   };
 }());

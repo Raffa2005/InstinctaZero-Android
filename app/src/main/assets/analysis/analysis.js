@@ -560,6 +560,10 @@
       if(nodes)nodes.onchange = () => { const next = NODE_OPTIONS[Number(nodes.value)]; if (next === settings.nodes) return; settings.nodes = next; clearAnalysisCaches(root); saveUiSettings(); restoreCachedAnalysis(); scheduleAnalysis(); };
       if(arrowsControl)arrowsControl.oninput = () => { settings.arrowCount = clampInteger(arrowsControl.value, 1, 8, settings.arrowCount); panel.querySelector('[data-arrow-count-readout]').textContent = settings.arrowCount; renderArrows(engine.lines); };
       if(arrowsControl)arrowsControl.onchange = saveUiSettings;
+      for(const range of panel.querySelectorAll('.range-row input')){
+        const paint=()=>window.paintRange(range,range.previousElementSibling.textContent);
+        range.addEventListener('input',paint);paint();
+      }
       panel.querySelectorAll('[data-arrow-mode]').forEach(button => button.onclick = () => {
         settings.arrowMode = button.dataset.arrowMode;
         panel.querySelectorAll('[data-arrow-mode]').forEach(item => item.setAttribute('aria-pressed',item.dataset.arrowMode === settings.arrowMode));
@@ -678,7 +682,12 @@
   },true);
   panel.addEventListener('scroll',()=>{if(interaction?.ended)waitForScroll();},true);
   panel.addEventListener('click',()=>{if(interaction)queueMicrotask(releasePanel);});
-  window.addEventListener('blur',releasePanel);
+  function interruptInput(){
+    // Android can interrupt a gesture without pointerup or window blur. Drop
+    // transient holds and pending captures, not the current board or scroll.
+    stopHold();heldMove=null;stopActiveNavigation();clearClickChoice();
+    gestures.interrupt();releasePanel();
+  }
   function renderPanel() {
     heading();
     const previewing=!panelView && !gameLoading && tab==='engine' && gestures.update();
@@ -1182,7 +1191,7 @@
   window.InstinctaZero.onAccountChanged = function () { sampleOrigin=null;library.clear();if (studyContext.gameId || gameLoading) resetStudy(); };
   window.InstinctaZero.loadArchivedGame = function (payloadJson) { let payload; try { payload = typeof payloadJson === 'string' ? JSON.parse(payloadJson) : payloadJson; } catch (_) { return false; } return installArchivedGame(payload); };
   window.InstinctaZero.persistStudy = saveStudyNow;
-  window.InstinctaZero.setAnalysisActive = function (active) { if(!active){gestures.cancel();if(persistTimer)saveStudyNow();} clearClickChoice(); const next = !!active; if (next === analysisActive) return; analysisActive = next; if(repertoirePanel)repertoirePanel.setActive(next && !gameLoading && !editingPosition()); if (!analysisActive) { resetTransport(); if (engine.status === 'starting' || engine.status === 'running') engine.status = 'idle'; renderActivePanel(); return; } if(gameLoading || editingPosition())return; restoreCachedAnalysis(); scheduleAnalysis(); if (tab === 'book') requestBook(); };
+  window.InstinctaZero.setAnalysisActive = function (active) { if(!active || !analysisActive)interruptInput(); if(!active && persistTimer)saveStudyNow(); const next = !!active; if (next === analysisActive) return; analysisActive = next; if(repertoirePanel)repertoirePanel.setActive(next && !gameLoading && !editingPosition()); if (!analysisActive) { resetTransport(); if (engine.status === 'starting' || engine.status === 'running') engine.status = 'idle'; renderActivePanel(); return; } if(gameLoading || editingPosition())return; restoreCachedAnalysis(); scheduleAnalysis(); if (tab === 'book') requestBook(); };
   window.InstinctaZero.handleAndroidBack = function () { if(library.dismiss() || gestures.cancel())return true; if(library.visible())return library.back(); if(editingPosition()) { positionEditor.close(); return true; } if(gameLoading) { stopGameLoad();if(repertoirePanel)repertoirePanel.setActive(analysisActive,false);onPositionChanged();return true; } if (promotionPicker) { promotionPicker.querySelector('[data-cancel]').click(); return true; } if (panelView) {
       if(panelView==='repertoireSettings' && repertoirePanel?.back())return true;
       if(panelView==='confirmReset' || panelView==='confirmDelete')openPanelView('study');
@@ -1197,7 +1206,16 @@
   document.querySelectorAll('.tabs [data-tab]').forEach(button => button.onclick = () => setTab(button.dataset.tab));
   document.querySelector('[data-panel-tab]').onclick = closePanelView;
   document.addEventListener('keydown', event => { if (event.key !== 'Escape') return; if (promotionPicker) promotionPicker.querySelector('[data-cancel]').click(); else if (panelView) closePanelView(); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { clearClickChoice();stopActiveNavigation(); saveStudyNow(); resetTransport(); } else if (analysisActive && (settings.enabled || fish.server || fish.local!=='off')) scheduleAnalysis(); }); window.addEventListener('blur', stopActiveNavigation); window.addEventListener('pagehide', () => { clearClickChoice();stopActiveNavigation(); saveStudyNow(); resetTransport(); });
+  function pageHidden(){interruptInput();saveStudyNow();resetTransport();}
+  window.addEventListener('blur',interruptInput);
+  window.addEventListener('pagehide',pageHidden);
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)return pageHidden();
+    interruptInput();
+    if(!analysisActive || gameLoading || editingPosition() || library.visible())return;
+    if(settings.enabled || fish.server || fish.local!=='off')scheduleAnalysis();
+    if(tab==='book' && !book.loading)requestBook();
+  });
   document.querySelector('.back').onclick = () => { if (window.InstinctaZero.handleAndroidBack()) return; if (native() && native().leaveAnalysis) native().leaveAnalysis(); };
   document.querySelectorAll('.actions button').forEach(button => { const action = button.dataset.action; if (action === 'flip') button.onclick = flipBoard; else if (action === 'mainline') button.onclick = returnToMainline; else if (action === 'prev' || action === 'next') bindRepeatingNavigation(button, () => action === 'prev' ? cursor.parent : mainlineChild(cursor)); else button.onclick = () => { const target = action === 'settings' ? (tab === 'book' ? 'bookSettings' : tab === 'repertoire' ? 'repertoireSettings' : 'settings') : 'study'; if (panelView === target) closePanelView(); else openPanelView(target); }; });
   // An overlay only: never change Chessground's pieces, hit targets, or arrow geometry.
