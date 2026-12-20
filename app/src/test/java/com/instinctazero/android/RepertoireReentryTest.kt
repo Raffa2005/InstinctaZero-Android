@@ -24,6 +24,10 @@ class RepertoireReentryTest {
         for(uci in moves) { val move=RepertoireLegalMoves.from(fen).single { it.uci==uci };entries.put(JSONObject().put("san",RepertoireLegalMoves.san(fen,uci)).put("fen",move.fen));fen=move.fen }
         return JSONObject().put("root",start).put("fen",fen).put("history",JSONArray(moves)).put("entries",entries).put("selected",JSONArray().put("book"))
     }
+    private fun arrival():String {
+        val q=request(played+"g8f6").put("before",request().getString("fen")).put("move","g8f6")
+        return store.markers(q).getJSONArray("results").getJSONObject(0).getString("arrival")
+    }
     private fun result(moves: List<String> = played)=store.lookup(request(moves)).getJSONArray("results").getJSONObject(0)
     private fun moves(result: JSONObject)=result.getJSONArray("moves").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
     private fun adjust(uci: String,kind: String)=store.edit(request().put("id","book").put("kind",kind).also { it.getJSONArray("history").put(uci) })
@@ -53,6 +57,7 @@ class RepertoireReentryTest {
     }
     @Test fun missingLegalBridgeAppearsAtTerminalAndNonterminalAndLoadsDestination() {
         val result=result();val bridge=moves(result).single { it.getString("uci")=="g8f6" }
+        assertEquals("transposition",arrival())
         assertTrue(bridge.getBoolean("theory"));assertEquals("Nf6",bridge.getString("san"))
         assertFalse(result.getBoolean("end_of_line"));assertFalse(store.markers(request()).getJSONArray("results").getJSONObject(0).getBoolean("end_of_line"))
         assertEquals("Destination source note.",bridge.getJSONObject("position").getJSONArray("comments").getString(0))
@@ -73,6 +78,7 @@ class RepertoireReentryTest {
     @Test fun explicitInformationalEdgeAndInactiveDestinationAreNeverPromoted() {
         SQLiteDatabase.openDatabase(source.path,null,0).use { db -> line(db,played+"g8f6",200,true) };install()
         val bridge=moves(result()).single { it.getString("uci")=="g8f6" }
+        assertEquals("info-transposition",arrival())
         assertFalse(bridge.getBoolean("theory"));assertEquals("refutation",bridge.getString("kind"))
         assertTrue(result().getBoolean("end_of_line"))
         SQLiteDatabase.openDatabase(source.path,null,0).use { db -> db.execSQL("DELETE FROM nodes WHERE id>=200");db.execSQL("UPDATE nodes SET theory=0,kind='analysis' WHERE id>=104") };install()

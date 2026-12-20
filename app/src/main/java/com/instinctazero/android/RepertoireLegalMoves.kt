@@ -12,7 +12,7 @@ internal object RepertoireLegalMoves {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String,List<Candidate>>?) = size>256
     }
     private fun board(fen: String) = Board().apply { loadFromFen(RepertoireStore.position(fen)+" 0 1") }
-    private fun canonical(board: Board): String {
+    fun canonical(board: Board): String {
         val parts=board.getFen(false).split(' ').toMutableList()
         // Capturability must be legal, not merely an adjacent pawn (pinned EP).
         if(parts[3]!="-" && board.legalMoves().none { move ->

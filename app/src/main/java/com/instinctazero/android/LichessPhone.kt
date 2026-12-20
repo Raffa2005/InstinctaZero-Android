@@ -34,7 +34,7 @@ internal class LichessPhone(private val prefs: SharedPreferences) {
             for(i in 0 until moves.length()) counts(moves.getJSONObject(i))
             return JSONObject().put("totals",counts(JSONObject().apply {
                 for(k in listOf("white","draws","black")) put(k,raw.getLong(k))
-            })).put("moves",moves)
+            })).put("moves",moves).put("top_games",raw.optJSONArray("topGames")).put("recent_games",raw.optJSONArray("recentGames"))
         }
         fun game(raw: JSONObject, owner: String, detail: Boolean): JSONObject {
             val players=raw.getJSONObject("players")
@@ -121,9 +121,9 @@ internal class LichessPhone(private val prefs: SharedPreferences) {
         checkPlayable(owner,read)
         val source=query.getString("source");require(source in setOf("lichess","masters"))
         val url=("https://explorer.lichess.org/"+source).toHttpUrl().newBuilder().addQueryParameter("fen",query.getString("fen"))
-            .addQueryParameter("moves","12").addQueryParameter("topGames","0")
+            .addQueryParameter("moves","12").addQueryParameter("topGames","4")
         if(source=="lichess") {
-            url.addQueryParameter("recentGames","0")
+            url.addQueryParameter("recentGames","4")
             for(k in listOf("speeds","ratings"))query.optJSONArray(k)?.let { if(it.length()>0)url.addQueryParameter(k,(0 until it.length()).joinToString(","){i->it.get(i).toString()}) }
         }
         val address=url.build()
@@ -150,6 +150,19 @@ internal class LichessPhone(private val prefs: SharedPreferences) {
         val list=JSONArray();rows.take(size).forEach { list.put(game(it,owner,false)) }
         return JSONObject().put("games",list).put("account",owner).put("total",-1)
             .put("next_cursor",rows.getOrNull(size)?.let { val stamp=it.getLong("createdAt");val count=rows.take(size).count { row->row.getLong("createdAt")==stamp }; "lc_${stamp+1}_${count+if(until==stamp+1)skip else 0}" } ?: JSONObject.NULL)
+    }
+    // Explorer samples are public, completed PGNs, never account-owned archive games.
+    fun explorerGame(source:String,id:String,read:(Request)->String):Chapter {
+        require(id.matches(Regex("[a-zA-Z0-9]{8}")))
+        val url=when(source) {
+            "masters" -> "https://explorer.lichess.org/masters/pgn/$id"
+            "lichess" -> "https://lichess.org/game/export/$id?clocks=false&evals=false&literate=false"
+            else -> error("Unknown explorer")
+        }
+        val raw=read(Request.Builder().url(url).header("Accept","application/x-chess-pgn").build())
+        var result:Chapter?=null
+        Chapter.read(raw.reader()) { require(result==null);result=it }
+        return requireNotNull(result).also { require(it.nodes.size>1 && it.headers.optString("Result") in setOf("1-0","0-1","1/2-1/2")) }
     }
     fun detail(owner:String,id:String,read:(Request)->String):JSONObject {
         require(id.matches(Regex("[A-Za-z0-9]{8,16}")))

@@ -114,6 +114,12 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
             unifiedReady=true
         }
     }
+    @Synchronized internal fun bookEdits(rep:String)=JSONObject(overrides(rep).toString())
+    @Synchronized internal fun librarySource():SQLiteDatabase {
+        prepareUnified()
+        unified.prepareBrowsing()
+        return unified.read()
+    }
     private fun source():SQLiteDatabase { prepareUnified();return openDatabase(unified.file) }
     /** A fully cached request needs no connection. A miss shares one connection, closed
      * even on cancellation; no handle survives an atomic source replacement. */
@@ -126,7 +132,7 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
     private fun localLibrary() = edits.optJSONObject("_local_repertoires") ?: JSONObject()
     /** Metadata shares the authoritative database, but creating/renaming an empty book does
      * not discard the user's last reversible line/comment edit. */
-    @Synchronized fun saveRepertoire(request: JSONObject): JSONObject {
+    @Synchronized fun saveRepertoire(request: JSONObject, seed:JSONObject?=null): JSONObject {
         prepareUnified()
         val name = request.getString("name").trim()
         require(name.isNotEmpty() && name.length<=80) { "Use a repertoire name of 1–80 characters." }
@@ -142,6 +148,11 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
                 val side = request.getString("side")
                 require(side in listOf("white","black")) { "Choose White or Black." }
                 JSONObject().put("side",side).put("root",START_POSITION)
+            }
+            if(seed!=null){
+                require(requestedId.isBlank())
+                edits.put(id,seed)
+                item.put("root",position(request.getString("root")))
             }
             library.put(id,item.put("name",name)); edits.put("_local_repertoires",library)
             if(undoRecord?.optString("repertoire")==id) undoRecord?.put("name",name)
@@ -292,6 +303,20 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
             position(entries.getJSONObject(it).getString("fen").also { fen -> require(fen.length<=100) })
         }
     }
+    @Synchronized fun routes(request:JSONObject,signal:CancellationSignal?):JSONObject {
+        val ids=request.getJSONArray("selected");require(ids.length()<=16)
+        val fen=position(request.getString("fen"))
+        val result=JSONArray()
+        source().use { db ->
+            for(i in 0 until ids.length()){
+                signal?.throwIfCanceled()
+                val rep=ids.getString(i)
+                val moves=positionBook(db,rep,signal).routes(fen,identity(db,rep).second)
+                for(j in 0 until moves.length())result.put(moves.getJSONObject(j))
+            }
+        }
+        return JSONObject().put("routes",result)
+    }
     @Synchronized fun markers(request: JSONObject,cancellation: CancellationSignal?=null): JSONObject {
         checkCaches()
         val fen=position(request.getString("fen"));val selected=request.getJSONArray("selected");require(selected.length()<=16)
@@ -299,8 +324,16 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
         withLazySource { database ->
             for(i in 0 until selected.length()) {
                 cancellation?.throwIfCanceled();val rep=selected.getString(i)
-                val result=markerCache.get(rep,fen) ?: positionBook(database(),rep,cancellation).marker(fen)
-                    .put("id",rep).also { markerCache.put(rep,fen,it) }
+                val before=request.optString("before")
+                val move=request.optString("move")
+                val key=if(before.isEmpty())fen else "$before|$move|$fen"
+                val result=markerCache.get(rep,key) ?: run {
+                    val book=positionBook(database(),rep,cancellation)
+                    val value=book.marker(fen).put("id",rep)
+                    if(before.isNotEmpty())value.put("arrival",book.arrival(before,move,fen))
+                    markerCache.put(rep,key,value)
+                    value
+                }
                 results.put(result)
             }
         }
@@ -335,6 +368,12 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
                 val additions = if(current.getBoolean("theory"))emptyList() else book.additions(history,moves,request.optJSONArray("entries") ?: JSONArray(),anchor)
                 if (!current.getBoolean("theory") && moves.isNotEmpty()) {
                     current.put("deviation",if(anchor>=0)anchor+1 else 1)
+                }
+                if(request.optBoolean("edgeHints")){
+                    if(history.size>=2)current.put("arrival",book.arrival(history[history.lastIndex-1],moves.last(),fen))
+                }else for(field in listOf("moves","deleted_moves")){
+                    val rows=current.getJSONArray(field)
+                    for(j in 0 until rows.length())rows.getJSONObject(j).apply {remove("arrival");remove("transposition")}
                 }
                 if(request.optBoolean("intersections"))current.put("intersection",book.intersection(history,moves))
                 results.put(current.put("can_add",!additions.isNullOrEmpty()).put("add_count",additions?.size ?: 0)

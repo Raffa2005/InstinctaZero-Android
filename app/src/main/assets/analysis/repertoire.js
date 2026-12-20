@@ -9,7 +9,8 @@
     let catalog = [], catalogReady = false, installed = false, settings = {}, results = [], error = '', busy = false;
     let help = false, adjusting = null, expanded = '', generation = 0, lookupId = null, commentEditor = null, addedTo = '';
     const cache = new Map();
-    const markerCache = new Map();
+    const markerCache = new Map(), arrivals=new Map();
+    const incoming=context=>context?.history?.length ? context.history.at(-1)+'|'+(context.entries?.at(-2)?.fen || context.root || '').split(' ').slice(0,4).join(' ') : '';
     let cacheBytes = 0, editing = false, addedMessage = '', lastChange = null;
     let suspended = api.isActive ? !api.isActive() : false;
     const native = () => window.InstinctaZeroNative;
@@ -17,7 +18,7 @@
     const contextKey = () => api.key() || 'analysis';
     // Keep explicit per-game choices (including none); new games inherit the last selection.
     const selected = () => {
-      const ids = settings[contextKey()] ?? settings._selected ?? settings.analysis ?? [];
+      const ids = settings[contextKey()] ?? api.course?.() ?? settings._selected ?? settings.analysis ?? [];
       return Array.isArray(ids) ? ids.filter(id => catalog.some(rep => rep.id === id)) : [];
     };
     const focus = () => selected().includes(settings._focus) ? settings._focus : '';
@@ -27,11 +28,16 @@
     function updateMarker() {
       const fen=api.context().fen,ids=selected();
       const facts=ids.map(id=>markerCache.get(id+'\n'+fen)).filter(Boolean);
+      const edge=incoming(api.context());
+      const kinds=ids.map(id=>arrivals.get(id+'|'+edge) ?? (markerCache.get(id+'\n'+fen)?.theory?'theory':''));
+      const kind=['theory','transposition','info-transposition','refutation','information'].find(k=>kinds.includes(k));
       const active = facts.filter(rep => rep.theory);
       if(suspended){api.marker?.('',false);return;}
-      api.marker?.(markerEnabled() && api.hasMoves() && active.length ? 'theory' : '', facts.length===ids.length && active.length>0 && active.every(rep=>rep.end_of_line));
+      api.marker?.(markerEnabled() && api.hasMoves() && kind ? kind : '', facts.length===ids.length && active.length>0 && active.every(rep=>rep.end_of_line));
     }
-    function rememberMarkers(data) {
+    function rememberMarkers(data,edge=incoming(api.context())) {
+      for(const rep of data)if(rep.arrival!=null && edge)arrivals.set(rep.id+'|'+edge,rep.arrival);
+      while(arrivals.size>2048)arrivals.delete(arrivals.keys().next().value);
       for(const rep of data)if(rep.fen && typeof rep.theory==='boolean'){
         const key=rep.id+'\n'+rep.fen;markerCache.delete(key);markerCache.set(key,{theory:rep.theory,end_of_line:!!rep.end_of_line});
       }
@@ -49,14 +55,31 @@
         cacheBytes -= cache.get(oldest).bytes; cache.delete(oldest);
       }
     }
+    let routes=[],routeTimer,routeRequest;
+    function laterRoutes(){
+      if(!api.repertoireVisible?.() || !native()?.libraryRequest || suspended || !visible().length)return;
+      const serial=generation;
+      routeTimer=setTimeout(()=>{
+        if(serial!==generation || !api.repertoireVisible?.() || editing)return;
+        routeRequest=request({action:'routes',fen:api.context().fen,selected:visible().map(rep=>rep.id)},data=>{
+          if(serial!==generation || !data.routes?.length || suspended)return;
+          routes=[...new Map(data.routes.map(m=>[m.uci,m])).values()];
+          api.render();
+        });
+      },320);
+    }
     function stopLookup() {
+      routes=[];
+      if(routeTimer)clearTimeout(routeTimer);
+      routeTimer=null;
+      if(routeRequest)pending.delete(routeRequest);
       ++generation;
       if (lookupId) pending.delete(lookupId);
       lookupId = null;
       native()?.cancelRepertoireLookup?.();
     }
     function invalidate() {
-      cache.clear(); markerCache.clear(); cacheBytes = 0; stopLookup();
+      cache.clear(); markerCache.clear(); arrivals.clear(); cacheBytes = 0; stopLookup();
     }
     function cacheResult(context, ids, data) {
       rememberMarkers(data);
@@ -67,7 +90,7 @@
         const next = {...context, history:[...context.history,uci]};
         const projected = data.map(rep => {
           const child = (rep.moves || []).find(move => move.uci === uci);
-          if (child?.position) { rememberMarkers([{...child.position,id:rep.id}]);return {...child.position,id:rep.id,name:rep.name,side:rep.side,moves:[],pending:true}; }
+          if (child?.position) { rememberMarkers([{...child.position,id:rep.id,arrival:child.arrival}],uci+'|'+context.fen);return {...child.position,id:rep.id,arrival:child.arrival,name:rep.name,side:rep.side,moves:[],pending:true}; }
           return {id:rep.id, name:rep.name, side:rep.side, theory:!!child?.theory,
             alternative:!!child?.alternative, kind:child?.kind || 'unknown',
             deviation:child?.deviation ?? (rep.deviation || next.history.length),
@@ -120,24 +143,31 @@
       api.render(); // Clear old play/edit targets; known markers appear before the native call.
       const needIntersection=api.repertoireVisible?.() && !results.every(rep=>Number.isInteger(rep.intersection));
       if (suspended || !ids.length || (cached?.complete && !needIntersection)) {
-        if (cached) { cache.delete(key); cache.set(key,cached); }
+        if (cached) { cache.delete(key); cache.set(key,cached);laterRoutes(); }
         return;
       }
-      lookupId = request({...context, selected:ids, action:'lookup',intersections:!!api.repertoireVisible?.()}, data => {
+      lookupId = request({...context, selected:ids, action:'lookup',edgeHints:true,move:context.history.at(-1),before:incoming(context).split('|')[1],intersections:!!api.repertoireVisible?.()}, data => {
         if (current !== generation) return;
         if (data.event === 'error') error = data.message;
         else { error = ''; results = data.results || []; cacheResult(context,ids,results); }
-        updateMarker(); api.render();
+        updateMarker(); api.render();laterRoutes();
       });
     }
     const button = (action, text, extra = '') => '<button class="rep-button" data-rep-action="' + action + '" ' + extra + '>' + text + '</button>';
     function badge(move) {
+      return (move.transposition?'<span class="rep-route" aria-label="Transposition">⇄</span>':'')+classification(move);
+    }
+    function classification(move) {
       if(move.recommendation==='main' || move.recommendation==='unassigned' || move.recommendation==='reply')return '';
       if(move.recommendation==='alternative')return '<span class="rep-badge optional">Alternative</span>';
       const text = move.theory ? move.kind === 'alternative' ? 'Alternative' : move.alternative ? 'Optional line' : '' : labels[move.kind] || 'Informational';
       return text ? '<span class="rep-badge ' + (move.theory ? 'optional' : 'info') + '">' + escape(text) + '</span>' : '';
     }
     function status(rep) {
+      if(rep.arrival==='info-transposition')return 'Informational · transposes';
+      if(rep.arrival==='transposition')return 'Transposition';
+      if(rep.arrival==='refutation')return 'Refutation';
+      if(rep.arrival==='information')return 'Informational';
       if (rep.theory) return rep.alternative ? 'In repertoire · optional line' : 'In repertoire';
       if (rep.deviation) {
         const root = api.root().split(' '), firstWhite = root[1] === 'w', white = rep.deviation % 2 ? firstWhite : !firstWhite;
@@ -160,8 +190,10 @@
       for (const {rep, move} of entries) {
         const comments = Array.isArray(move.comments) ? move.comments : [move.comment];
         for (const [role, notes] of [['Before move', move.starting_comments || []], ['', comments], ['Source note', move.source_comments || []]]) for (const text of notes) if (typeof text === 'string' && text.trim()) {
-          const key = JSON.stringify([role,text]);
-          if (!unique.has(key)) unique.set(key, {text, role, sources:new Set()});
+          const shown=window.pgnHints?.text(text) ?? text;
+          if(!shown)continue;
+          const key = JSON.stringify([role,shown]);
+          if (!unique.has(key)) unique.set(key, {text:shown, role, sources:new Set()});
           unique.get(key).sources.add(rep.name);
         }
       }
@@ -239,7 +271,7 @@
         const extendable = results.filter(rep => rep.can_add);
         if (extendable.length) content += '<div class="rep-button-stack">' + extendable.map(rep => button('add','+ Add current line · ' + escape(rep.name),'data-rep-id="' + escape(rep.id) + '"' + (editing ? ' disabled' : ''))).join('') + '</div>';
       }
-      if(native()?.openRepertoireLibrary) content += '<div class="rep-footer">' + button('manage-library','<span class="fa" aria-hidden="true">&#xf02d;</span> &nbsp; Create / manage repertoires') + '</div>';
+      if(native()?.openRepertoireLibrary) content += '<div class="rep-footer">' + button('manage-library','<span class="fa" aria-hidden="true">&#xf02d;</span> &nbsp; Repertoire library') + '</div>';
       if(native()?.openRepertoireBackups)content+='<div class="rep-footer">'+button('backups','<span class="fa" aria-hidden="true">&#xf0ee;</span> &nbsp; Backups and restore')+'</div>';
       content += '<div class="rep-footer">' + button('download',busy ? 'Downloading…' : installed ? '↻ Update from PC' : 'Download from PC',busy ? 'disabled' : '') + button('help',help ? 'Hide guide' : 'How to use') + '</div>';
       if (help) content += helpHtml();
@@ -262,6 +294,7 @@
         if (expanded === row.uci) content += '<div class="rep-comments">' + commentsHtml(row.comments) + commentActions(row.entries) + '</div>';
         if (expanded === 'edit:' + row.uci) content += '<div class="rep-edit-sources">' + row.entries.map(({rep,move}) => '<button class="rep-button" data-rep-source="' + escape(rep.id + ':' + move.uci) + '">' + escape(rep.name) + ' ' + badge(move) + '</button>').join('') + '</div>';
       }
+      if(routes.length)content+='<div class="rep-routes">'+routes.map(m=>'<button data-rep-play="'+escape(m.uci)+'" aria-label="Possible transposition after '+escape(m.san)+' '+escape(m.reply)+'">⇢ '+escape(m.san)+' · '+escape(m.reply)+' ⇄</button>').join('')+'</div>';
       const extendable = visible().filter(rep => rep.can_add);
       const automatic = extensionTarget(extendable);
       if (extendable.length) content += '<div class="rep-extend">' + button('quick-add',(automatic ? automatic.add_count === 1 : extendable.every(rep => rep.add_count === 1)) ? '+ Add move to repertoire' : '+ Add line to repertoire',editing ? 'disabled' : '') + (automatic ? '<small class="rep-add-target">' + escape(automatic.name) + '</small>' : '') + (expanded === 'add' ? '<div class="rep-edit-sources">' + extendable.map(rep => button('add',escape(rep.name),'data-rep-id="' + escape(rep.id) + '"' + (editing ? ' disabled' : ''))).join('') + '</div>' : '') + '</div>';
@@ -320,7 +353,7 @@
         if(action==='delete-move'){adjusting.confirmDelete=true;api.render();return;}
         if(action==='confirm-delete'){saveEdit(adjusting.rep.id,'delete',[...api.context().history,adjusting.move.uci]);return;}
         if(action==='restore-move'){saveEdit(el.dataset.repId,'restore_move',[...api.context().history,el.dataset.repUci]);return;}
-        if(action === 'manage-library') { native()?.openRepertoireLibrary?.(); return; }
+        if(action === 'manage-library') { if(api.openLibrary)api.openLibrary();else native()?.openRepertoireLibrary?.(); return; }
         if (action === 'position-comment' || action === 'added-comment') {
           const rep = results.find(rep => rep.id === (action === 'added-comment' ? addedTo : el.dataset.repId));
           if(rep) editComment(rep); return;
@@ -358,7 +391,9 @@
     }
     function summary() { if (!results.length) return ''; if (results.length === 1) return status(results[0]); const count = results.filter(r => r.theory).length; return count ? count + '/' + results.length + ' repertoires' : 'Outside repertoires'; }
     setTimeout(() => loadCatalog(), 0);
-    return {html, settingsHtml, bind, refresh, summary, updateMarker,
+    return {html, settingsHtml, bind, refresh, summary, updateMarker, reload:()=>loadCatalog(),
+      hints:()=>visible().flatMap(rep=>[...(rep.comments || []),...(rep.source_comments || []),...(rep.moves || []).flatMap(m=>m.starting_comments || []),
+        ...((rep.moves || []).filter(m=>expanded===m.uci).flatMap(m=>m.comments || []))]),
       intersection:() => Math.max(-1,...visible().map(rep=>Number.isInteger(rep.intersection)?rep.intersection:-1)),
       privacyChanged:() => { if(commentEditor){commentEditor.revealed=false;document.activeElement?.blur?.();} },
       setActive:(active,refreshNow = true) => { suspended = !active; if(suspended) stopLookup(); else if(refreshNow) refresh(); },

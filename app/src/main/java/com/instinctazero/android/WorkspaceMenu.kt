@@ -129,7 +129,7 @@ internal class WorkspaceMenu(private val context: Context) {
     }
 
     fun home(paired: Boolean, connection: String, analysis: () -> Unit, games: () -> Unit,
-             library: () -> Unit, repertoire: () -> Unit, profile: () -> Unit, editor: () -> Unit,
+             library: () -> Unit, files: () -> Unit, profile: () -> Unit, editor: () -> Unit,
              privacy: View? = null, preview: GameThumbnailView? = null): View = scroll(column().apply {
         setPadding(dp(16), dp(14), dp(16), dp(16))
         addView(row("\uf201", "Analysis board", forward = preview == null, action = analysis).apply {
@@ -140,11 +140,22 @@ internal class WorkspaceMenu(private val context: Context) {
                 clipToOutline = true
             }, LayoutParams(dp(48), dp(48)))
         })
-        addView(group(row("\uf044", "Board editor", action = editor),
-            row("\uf009", "Games", if (paired) null else "PC not paired", action = games)))
-        addView(group(row("\uf02d", "Repertoire library", action = library),
-            row("\uf279", "Repertoire board", action = repertoire)))
-        addView(group(row("\uf108", "Account / PC", connection, action = profile)))
+        fun compact(symbol:String, label:String, open:()->Unit) = strip().apply {
+            isFocusable=true
+            contentDescription=label
+            minimumHeight=dp(49)
+            setPadding(dp(16),dp(5),dp(16),dp(5))
+            background=feedback(surface,16)
+            addView(glyph(symbol,16f),LayoutParams(dp(23),dp(30)).apply { marginEnd=dp(12) })
+            addView(text(label,15f),LayoutParams(0,WRAP_CONTENT,1f))
+            setOnClickListener { open() }
+        }
+        addView(group(compact("\uf044","Board editor",editor),compact("\uf009","Games",games),
+            compact("\uf15c","PGNs & analyses",files),compact("\uf02d","Repertoires",library)))
+        addView(compact("\uf108","Account / PC",profile).apply {
+            if(!paired)addView(text("Pair",13f,true))
+            contentDescription="Account / PC. $connection"
+        })
         if (privacy != null) addView(privacy)
     })
 }

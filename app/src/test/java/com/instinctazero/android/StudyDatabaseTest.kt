@@ -23,6 +23,20 @@ class StudyDatabaseTest {
         .put("initialFen",RepertoireStore.START_POSITION+" 0 1").put("cursor",JSONArray())
     private fun patch(revision:Long,vararg branches:JSONObject)=JSONObject().put("revision",revision).put("meta",meta()).put("branches",JSONArray(branches.toList())).toString()
     private fun branch(parent:Int,vararg children:Pair<Int,String>)=JSONObject().put("parent",parent).put("children",JSONArray(children.map {JSONObject().put("id",it.first).put("u",it.second)}))
+    @Test fun eachGameKeepsItsOwnAnalysisAndCursorAfterRestart() {
+        val dir=directory()
+        val db=StudyDatabase(dir,prefs(dir))
+        for(game in listOf("GameOne1","GameTwo2")){
+            val first=if(game=="GameOne1")"e2e4" else "d2d4"
+            val state=meta().put("workspace","game:$game").put("gameId",game)
+                .put("cursor",JSONArray().put(first).put("c7c5"))
+            val edit=JSONObject(patch(0,branch(0,1 to first),branch(1,2 to "e7e5",3 to "c7c5"))).put("meta",state)
+            assertTrue(JSONObject(db.save(edit.toString())).getBoolean("saved"))
+        }
+        val reopened=JSONObject(StudyDatabase(dir,prefs(dir)).current(requested="game:GameOne1"))
+        assertEquals(3,reopened.getJSONArray("nodes").length())
+        assertEquals(listOf("e2e4","c7c5"),(0..1).map { reopened.getJSONArray("cursor").getString(it) })
+    }
     @Test fun importsEveryLegacyNodeBeyondBothFormerLimitsAndKeepsRecoveryCopy() {
         val dir=directory();val prefs=prefs(dir)
         // Wide is deliberate: >512 total nodes without >512 ply on any one route.

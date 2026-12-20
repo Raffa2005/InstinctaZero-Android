@@ -1,0 +1,53 @@
+package com.instinctazero.android
+
+import android.content.Context
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk=[35])
+class StudyShelfTest {
+    @Test fun chapterRoundTripSearchAndLink() {
+        val ctx=RuntimeEnvironment.getApplication()
+        val studies=StudyDatabase(ctx.filesDir,ctx.getSharedPreferences("shelf",Context.MODE_PRIVATE))
+        val books=RepertoireStore(ctx)
+        val shelf=StudyShelf(studies,books)
+        val file=shelf.importFile("Examples.pgn","""
+          [Event "One"]
+          [Result "*"]
+
+          1.e4 c5 { [Gc8-b7] } (1...e5 2.Nf3 (2.d4)) 2.Nf3 $1 *
+
+          [Event "Two"]
+
+          1.Nf3 c5 2.e4 *
+        """.trimIndent().reader()).getString("file")
+        fun run(action:String)=JSONObject().put("action",action).put("file",file)
+        assertEquals(2,shelf.run(run("list")).getJSONArray("rows").length())
+        val board=shelf.run(run("open").put("n",1))
+        assertEquals(6,board.getJSONArray("nodes").length())
+        val end=board.getJSONArray("nodes").let { nodes ->
+            (0 until nodes.length()).map(nodes::getJSONObject).first { it.getString("p")=="2" }.getString("fen")
+        }
+        assertEquals(2,shelf.run(run("search").put("fen",end)).getJSONArray("hits").length())
+        val rep=shelf.run(run("link").put("side","black")).getString("rep")
+        val edited=shelf.run(run("open").put("rep",rep).put("n",1))
+        assertTrue(edited.getBoolean("black"))
+        val marker=books.markers(JSONObject().put("fen",end).put("before",board.getJSONArray("nodes").getJSONObject(1).getString("fen"))
+            .put("move","g1f3").put("selected",org.json.JSONArray().put(rep)))
+        assertEquals("transposition",marker.getJSONArray("results").getJSONObject(0).getString("arrival"))
+        val out=StringBuilder()
+        shelf.export(run("export"),out)
+        val parsed=mutableListOf<Chapter>()
+        Chapter.read(out.toString().reader(),parsed::add)
+        assertEquals(2,parsed.size)
+        assertEquals(7,parsed[0].nodes.size)
+        assertTrue(out.contains("[Gc8-b7]"))
+        assertTrue(out.contains("$"+"1"))
+    }
+}

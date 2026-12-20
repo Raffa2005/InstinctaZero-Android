@@ -216,7 +216,23 @@ internal class UnifiedRepertoireDatabase(private val folder: File, private val c
         require(value(db,"schema")=="1")
         db.rawQuery("SELECT COUNT(*) FROM uz_occurrences",null).use { require(it.moveToFirst()) }
     }
+    // Older installs already have a valid projection; don't rebuild it to add a browsing index.
+    fun prepareBrowsing() {
+        read().use { db ->
+            if(db.rawQuery("SELECT 1 FROM sqlite_master WHERE name='uz_game_nodes'",null).use { it.moveToFirst() })return
+            if(!hasChapters(db))return
+        }
+        write().use(::indexChapters)
+    }
+    private fun hasChapters(db:SQLiteDatabase)=db.rawQuery("PRAGMA table_info(nodes)",null).use { r ->
+        while(r.moveToNext())if(r.getString(1)=="game_number")return@use true
+        false
+    }
+    private fun indexChapters(db:SQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS main.uz_game_nodes ON nodes(repertoire_id,game_number,id)")
+    }
     private fun sourceIndexes(db:SQLiteDatabase) {
+        if(hasChapters(db))indexChapters(db)
         db.execSQL("CREATE INDEX IF NOT EXISTS main.nodes_path ON nodes(repertoire_id,path_id)")
         db.execSQL("CREATE INDEX IF NOT EXISTS main.nodes_fen ON nodes(repertoire_id,fen)")
         db.execSQL("CREATE INDEX IF NOT EXISTS main.nodes_parent ON nodes(parent_id)")

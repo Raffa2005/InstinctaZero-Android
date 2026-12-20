@@ -38,8 +38,10 @@ try {
     await page.locator('.pv[data-uci]').first().evaluate(el=>el.click());
     await page.waitForFunction(()=>window.saved?.cursor?.length===1 && document.querySelectorAll('.pv[data-uci]').length>=2).catch(async e=>{console.error((await page.locator('body').innerText()).slice(0,1800));throw e;});
     assert.ok(await page.locator('.analysis-arrow').count()>0);
-    const phone=await page.locator('.engine-pane.phone header').boundingBox(),leela=await page.locator('.engine-pane.leela header').boundingBox();
-    assert.ok(phone.y < leela.y && leela.y+leela.height<780);
+    await page.waitForFunction(()=>{
+      const pos=side=>document.querySelector('.engine-pane.'+side+' header')?.getBoundingClientRect();
+      return pos('phone')?.y<pos('leela')?.y && pos('leela').bottom<780;
+    },null,{timeout:3000});
     await page.locator('[data-action="settings"]').tap();
     await page.locator('[data-section="Stockfish"]').tap();await page.locator('[data-fish="server"]').tap();
     await page.locator('[data-sf-lines]').fill('3');await page.waitForFunction(()=>window.lastSearch?.sf_lines===3);
@@ -47,13 +49,38 @@ try {
     await page.waitForFunction(()=>window.lastSearch?.leela_lines===4 && window.lastSearch.sf_lines===3);
     assert.equal(await page.evaluate(()=>'sf_depth' in window.lastSearch),false);
     await page.evaluate(()=>window.InstinctaZero.onNativeAnalysis('mock',{event:'stockfish',data:{lines:[{white_cp:37,multipv:1,depth:10,pv:['e7e5'],san:['e5']}]}}));
-    for(const tab of ['moves','book','repertoire','info','chart','engine']){
+    for(const tab of ['moves','book','repertoire','info','engine']){
       await page.locator('[data-tab="'+tab+'"]').tap();
       assert.ok(await page.locator('.tabs #sf-eval').isVisible());
       assert.match(await page.locator('#sf-eval').textContent(), /\+0\.37\s·\sSF\sPC/);
       assert.ok(await page.locator('.tabs #leela-eval').isVisible());
       assert.equal(await page.locator('#sf-eval').evaluate(el=>el.parentNode.id),'tab-title');
     }
+    // Freeze a live row, extend it without jumping, then explicitly play the preview.
+    const feed=length=>page.evaluate(length=>{
+      const c=new window.InstinctaZeroChessRules.Chess();
+      const first=window.saved.cursor[0];c.move({from:first.slice(0,2),to:first.slice(2)});
+      const pv=[],san=[];
+      for(let i=0;i<length;i++){
+        const m=c.move(c.moves()[0]);pv.push(m.from+m.to+(m.promotion || ''));san.push(m.san);
+      }
+      window.InstinctaZero.onNativeAnalysis('mock',{event:'stockfish',data:{lines:[{white_cp:37,multipv:1,depth:12,pv,san}]}});
+    },length);
+    await feed(12);
+    await page.waitForFunction(()=>document.querySelector('.pc .pv')?.pvLine?.length===12,null,{timeout:3000});
+    const box=await page.locator('.pc .pv').first().boundingBox();
+    const cdp=await page.context().newCDPSession(page);
+    const touch=(type,x)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:x?[{x,y:box.y+10}]:[]});
+    await touch('touchStart',75);await touch('touchMove',105);await touch('touchMove',165);await touch('touchEnd');
+    const slider=page.locator('#preview-pv input');
+    assert.equal(await slider.inputValue(),'5');
+    await feed(32);
+    await page.waitForFunction(()=>document.querySelector('#preview-pv input').max==='32',null,{timeout:3000});
+    assert.equal(await slider.inputValue(),'5');
+    assert.equal(await page.evaluate(()=>window.saved.cursor.length),1);
+    await slider.fill('32');
+    await page.locator('[data-keep]').tap();
+    await page.waitForFunction(()=>window.saved.cursor.length===33,null,{timeout:1500});
     await page.evaluate(()=>window.InstinctaZero.setAnalysisActive(false));
     assert.deepEqual(errors,[]);await page.close();console.log(model+': real local MultiPV, arrows and navigation passed');
   }

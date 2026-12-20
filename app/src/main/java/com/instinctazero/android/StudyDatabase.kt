@@ -12,14 +12,20 @@ import java.io.File
 internal class StudyDatabase(private val folder:File,private val legacy:SharedPreferences,
     private val checkpoint:(String)->Unit={}) {
     private val file=File(folder,"analysis_boards.sqlite")
-    private fun open():SQLiteDatabase=SQLiteDatabase.openOrCreateDatabase(file,null).apply {
+    internal fun open():SQLiteDatabase=SQLiteDatabase.openOrCreateDatabase(file,null).apply {
         execSQL("PRAGMA synchronous=FULL")
         execSQL("CREATE TABLE IF NOT EXISTS boards(slot TEXT PRIMARY KEY,metadata TEXT NOT NULL,revision INTEGER NOT NULL)")
         execSQL("CREATE TABLE IF NOT EXISTS moves(slot TEXT,id INTEGER,parent INTEGER,ordinal INTEGER,uci TEXT,PRIMARY KEY(slot,id))")
         execSQL("CREATE INDEX IF NOT EXISTS moves_parent ON moves(slot,parent)")
         execSQL("CREATE TABLE IF NOT EXISTS active(slot TEXT)")
+        execSQL("CREATE TABLE IF NOT EXISTS details(slot TEXT,id INTEGER,fen TEXT,san TEXT,notes TEXT,PRIMARY KEY(slot,id))")
+        execSQL("CREATE INDEX IF NOT EXISTS detail_positions ON details(fen,slot)")
+        execSQL("CREATE TRIGGER IF NOT EXISTS forget_details AFTER DELETE ON moves BEGIN DELETE FROM details WHERE slot=old.slot AND id=old.id; END")
+        execSQL("CREATE TABLE IF NOT EXISTS shelf(slot TEXT PRIMARY KEY,stamp INTEGER,label TEXT,pinned INTEGER)")
+        execSQL("CREATE TABLE IF NOT EXISTS courses(id TEXT PRIMARY KEY,name TEXT,chapters INTEGER,rep TEXT)")
     }
-    private fun slot(state:JSONObject)=if(state.optBoolean("editedPosition"))"position" else "study"
+    private fun slot(state:JSONObject)=state.optString("workspace").takeIf { validSlot(it) }
+        ?: if(state.optBoolean("editedPosition"))"position" else "study"
     private fun transaction(db:SQLiteDatabase,block:()->Unit) {
         db.beginTransaction();try {block();checkpoint("commit");db.setTransactionSuccessful()} finally {db.endTransaction()}
     }
@@ -63,25 +69,26 @@ internal class StudyDatabase(private val folder:File,private val legacy:SharedPr
         require(id>0 && parent>=0 && id!=parent && uci.matches(Regex("[a-h][1-8][a-h][1-8][qrbn]?")))
         db.execSQL("INSERT INTO moves VALUES(?,?,?,?,?)",arrayOf(slot,id,parent,ordinal,uci))
     }
-    @Synchronized fun current(source:Boolean=false):String=open().use {db ->
+    @Synchronized fun current(source:Boolean=false,requested:String?=null):String=open().use {db ->
         prepare(db)
         db.beginTransactionNonExclusive()
         try {
-        val slot=if(source)"study" else db.rawQuery("SELECT slot FROM active",null).use {it.moveToFirst();it.getString(0)}
+        val slot=requested ?: if(source)"study" else db.rawQuery("SELECT slot FROM active",null).use {it.moveToFirst();it.getString(0)}
         val result=db.rawQuery("SELECT metadata,revision FROM boards WHERE slot=?",arrayOf(slot)).use {
             if(!it.moveToFirst())return@use null
             JSONObject(it.getString(0)).put("revision",it.getLong(1))
         } ?: return@use "{}"
         val nodes=JSONArray()
-        db.rawQuery("SELECT id,parent,ordinal,uci FROM moves WHERE slot=? ORDER BY parent,ordinal",arrayOf(slot)).use {rows ->
-            while(rows.moveToNext())nodes.put(JSONObject().put("id",rows.getInt(0)).put("p",rows.getInt(1)).put("o",rows.getInt(2)).put("u",rows.getString(3)))
+        db.rawQuery("SELECT m.id,m.parent,m.ordinal,m.uci,d.notes,d.fen,d.san FROM moves m LEFT JOIN details d ON d.slot=m.slot AND d.id=m.id WHERE m.slot=? ORDER BY m.parent,m.ordinal",arrayOf(slot)).use {rows ->
+            while(rows.moveToNext())nodes.put(JSONObject().put("id",rows.getInt(0)).put("p",rows.getInt(1)).put("o",rows.getInt(2)).put("u",rows.getString(3))
+                .put("note",rows.getString(4)).put("fen",rows.getString(5)).put("san",rows.getString(6)))
         }
         result.put("nodes",nodes).toString()
         } finally {db.endTransaction()}
     }
-    @Synchronized fun revision(edited:Boolean):Long=open().use {db ->
+    @Synchronized fun revision(edited:Boolean,requested:String?=null):Long=open().use {db ->
         prepare(db)
-        db.rawQuery("SELECT revision FROM boards WHERE slot=?",arrayOf(if(edited)"position" else "study")).use {if(it.moveToFirst())it.getLong(0) else 0L}
+        db.rawQuery("SELECT revision FROM boards WHERE slot=?",arrayOf(requested ?: if(edited)"position" else "study")).use {if(it.moveToFirst())it.getLong(0) else 0L}
     }
     /** Compatibility for callers with a complete v1 snapshot; the old preferences are
      * never made a competing writable authority after migration. */
@@ -131,14 +138,22 @@ internal class StudyDatabase(private val folder:File,private val legacy:SharedPr
                             require(db.rawQuery("SELECT uci FROM moves WHERE slot=? AND id=?",arrayOf(slot,id.toString())).use {it.moveToFirst() && it.getString(0)==uci})
                             db.execSQL("UPDATE moves SET ordinal=? WHERE slot=? AND id=?",arrayOf(index,slot,id))
                         } else insert(db,slot,id,parent,index,uci)
+                        if(child.has("fen"))db.execSQL("INSERT OR REPLACE INTO details VALUES(?,?,?,?,?)",
+                            arrayOf(slot,id,RepertoireStore.position(child.getString("fen")),child.optString("san"),child.optString("note")))
                     }
                 }
                 revision=old+1
                 db.execSQL("INSERT OR REPLACE INTO boards VALUES(?,?,?)",arrayOf(slot,meta.toString(),revision))
                 db.execSQL("UPDATE active SET slot=?",arrayOf(slot))
+                db.execSQL("INSERT OR IGNORE INTO shelf VALUES(?,0,NULL,0)",arrayOf(slot))
+                db.execSQL("UPDATE shelf SET stamp=? WHERE slot=?",arrayOf(System.currentTimeMillis(),slot))
             }
         }
         JSONObject().put("saved",true).put("revision",revision).toString()
     } catch(_:Exception) {JSONObject().put("saved",false).put("message","Board not saved. Keep this board open and retry; the last saved copy is unchanged.").toString()}
-    companion object {private val migrationLock=Any()}
+    companion object {
+        private val migrationLock=Any()
+        private val valid=Regex("(?:study|position|(?:game|board|saved|explorer|pgn|rep):[a-zA-Z0-9_:.~-]{1,180})")
+        fun validSlot(slot:String)=valid.matches(slot)
+    }
 }

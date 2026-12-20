@@ -92,6 +92,47 @@ internal class RepertoireIndexedBook(private val db:SQLiteDatabase,private val r
         if(edge.reentry || candidates.none { !it.optional })return "unassigned"
         return if(edge.optional)"alternative" else "main"
     }
+    // An explicitly recorded route can also converge. Different source games
+    // repeating the same edge don't count. uz_occ_position indexes this probe.
+    private fun converges(before:String,fen:String):Boolean =
+        db.rawQuery("SELECT 1 FROM uz_occurrences WHERE rep=? AND fen=? AND before_fen<>? AND active=1 AND allowed=1 LIMIT 1",
+            arrayOf(rep,fen,before),cancellation).use { it.moveToFirst() }
+
+    // Coverage of a position and the meaning of the incoming edge are distinct.
+    fun arrival(before:String,uci:String,fen:String):String {
+        val state=transition(before,uci)
+        val active=active(fen)
+        val edge=recorded[before]?.find { it.uci==uci && it.fen==fen }
+        return when {
+            state==Transition.BLOCKED -> "excluded"
+            state==Transition.ACTIVE -> if(converges(before,fen)) "transposition" else "theory"
+            state==Transition.INFORMATIONAL && active -> "info-transposition"
+            state==Transition.INFORMATIONAL && edge?.kind=="refutation" -> "refutation"
+            state==Transition.INFORMATIONAL -> "information"
+            state==Transition.MISSING && active -> "transposition"
+            else -> ""
+        }
+    }
+
+    /** A possible route, not a theory edge: after their move we have a legal
+     * reply directly into coverage. Never infer through an intentional exclusion. */
+    fun routes(fen:String,side:String):JSONArray {
+        val out=JSONArray()
+        if(fen.split(' ').getOrNull(1)==if(side=="white")"w" else "b")return out
+        val legal=RepertoireLegalMoves.from(fen)
+        facts(legal.map { it.fen })
+        val candidates=legal.filter { !active(it.fen) && transition(fen,it.uci)!=Transition.BLOCKED }
+        val replies=candidates.associateWith { check();RepertoireLegalMoves.from(it.fen) }
+        facts(replies.values.flatten().map { it.fen })
+        val possible=candidates.filter { replies.getValue(it).any { r->active(r.fen) } }
+        readEdges(possible.map { it.fen });readAdjustments(possible.map { it.fen })
+        for(move in possible) {
+            val reply=replies.getValue(move).find { active(it.fen) && transition(move.fen,it.uci) in listOf(Transition.MISSING,Transition.ACTIVE) } ?: continue
+            out.put(JSONObject().put("uci",move.uci).put("san",RepertoireLegalMoves.san(fen,move.uci))
+                .put("reply",RepertoireLegalMoves.san(move.fen,reply.uci)))
+        }
+        return out
+    }
     fun marker(fen:String):JSONObject {
         val active=active(fen)
         return JSONObject().put("fen",fen).put("theory",active).put("end_of_line",active && !hasContinuation(fen))
@@ -142,7 +183,10 @@ internal class RepertoireIndexedBook(private val db:SQLiteDatabase,private val r
     fun moveJson(edge:Edge,side:String):JSONObject {
         val own=edge.before.split(' ').getOrNull(1)==if(side=="white")"w" else "b"
         val target=status(edge.fen)
+        val route=arrival(edge.before,edge.uci,edge.fen)
         return JSONObject().put("uci",edge.uci).put("san",edge.san).put("fen",edge.fen).put("theory",edge.active)
+            .put("transposition",route=="transposition" || route=="info-transposition")
+            .put("arrival",route)
             .put("recommendation",recommendation(edge,side)).put("deleted",deleted(edge)).put("alternative",edge.optional).put("own",own)
             .put("kind",if(edge.active && edge.optional && own)"alternative" else edge.kind).put("reason",edge.reason).put("edited",edge.edited).put("deviation",0)
             .put("comments",if(edge.reentry)target.getJSONArray("comments") else noteOverride(edge.fen,notes(edge.before,edge.uci)))

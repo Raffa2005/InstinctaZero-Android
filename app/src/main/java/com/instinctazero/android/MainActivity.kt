@@ -181,10 +181,12 @@ class MainActivity : ComponentActivity() {
             override fun handleOnBackPressed() = handleShellBack()
         })
         receiveSignIn(intent)
+        if(savedInstanceState==null)receivePgn(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        receivePgn(intent)
         receiveSignIn(intent)
     }
 
@@ -325,6 +327,69 @@ class MainActivity : ComponentActivity() {
         nativeBridge.refreshSession()
     }
 
+    private var backToGames = false
+    private var listIndex = 0
+    private var listTop = 0
+    private var gameList: ListView? = null
+    internal fun leaveBoard() {
+        if (!backToGames) { showHomeScreen(); return }
+        backToGames=false
+        navigation.showGames()
+        setAnalysisActive(false)
+        nativeBridge.cancelAll("returned to games")
+        archiveMessage=null
+        renderNativeScreen()
+        gameList?.setSelectionFromTop(listIndex,listTop)
+        nativeLayer.visibility=View.VISIBLE
+    }
+
+    private var libraryRoute:String?=null
+    private var openingFile:Uri?=null
+    private var fileAction:JSONObject?=null
+    private val openDocument=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()){
+        finishDocument(it)
+    }
+    private val createDocument=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/x-chess-pgn")){
+        finishDocument(it)
+    }
+    private fun finishDocument(uri:Uri?) {
+        val action=fileAction ?: return
+        fileAction=null
+        nativeBridge.document(action,uri)
+    }
+    internal fun pickDocument(action:JSONObject) {
+        if(fileAction!=null || isDestroyed || isFinishing)return
+        fileAction=action
+        try {
+            if(action.optString("action")=="export") {
+                val name=if(privacy.enabled)"Analysis" else action.optString("name","Analysis")
+                createDocument.launch(name.substringBeforeLast('.').replace('/','-').take(120)+".pgn")
+            } else openDocument.launch(arrayOf("*/*"))
+        } catch (_:Exception){finishDocument(null)}
+    }
+    private fun receivePgn(incoming:Intent?) {
+        if(incoming?.action!=Intent.ACTION_VIEW || incoming.data?.scheme!="content")return
+        if(incoming.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION==0)return
+        openingFile=incoming.data
+        showLibrary("incoming")
+    }
+    internal fun newBook(){
+        repertoireLibrary.apply { editing=true;name="";id="";side="white";error="";revealPrivateText=false;backupsOpen=false }
+        showRepertoireLibrary()
+    }
+    private fun showLibrary(route:String="library"){
+        libraryRoute=route
+        showAnalysisScreen()
+        if(webPageLoaded)deliverLibrary()
+    }
+    private fun deliverLibrary() {
+        val route=libraryRoute ?: return
+        libraryRoute=null
+        webView.evaluateJavascript("window.InstinctaZero.openShelf("+JSONObject.quote(route)+")",null)
+        openingFile?.let { nativeBridge.document(JSONObject().put("action","import"),it) }
+        openingFile=null
+    }
+
     private fun showGamesScreen() {
         cancelPairingIfActive("left profile")
         if (!archiveCacheLoaded) {
@@ -341,7 +406,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showAnalysisScreen() {
-        releaseExtraArchiveRows()
+        backToGames=navigation.screen==ShellScreen.GAMES
+        if(backToGames){
+            listIndex=gameList?.firstVisiblePosition ?: 0
+            listTop=gameList?.getChildAt(0)?.top ?: 0
+        } else releaseExtraArchiveRows()
         cancelPairingIfActive("left profile")
         navigation.showAnalysis()
         archiveLoading = false
@@ -455,6 +524,12 @@ class MainActivity : ComponentActivity() {
     internal fun onArchivedGame(payload: JSONObject?, error: String?) {
         archiveMessage = error
         if (payload != null) {
+            if(payload.has("savedBoard")){
+                pendingArchivedGame=payload
+                showAnalysisScreen()
+                deliverPendingArchivedGame()
+                return
+            }
             val game = payload.optJSONObject("game") ?: payload
             val account = archiveAccount.lowercase(Locale.ROOT)
             val white = playerName(game.optJSONObject("white")).lowercase(Locale.ROOT)
@@ -512,7 +587,7 @@ class MainActivity : ComponentActivity() {
             ShellBackAction.EXIT -> finish()
             ShellBackAction.REQUEST_ANALYSIS_BACK -> webView.evaluateJavascript(
                 "window.InstinctaZero&&window.InstinctaZero.handleAndroidBack?window.InstinctaZero.handleAndroidBack():false",
-            ) { result -> if (result != "true") showHomeScreen() }
+            ) { result -> if (result != "true") leaveBoard() }
         }
     }
 
@@ -596,7 +671,7 @@ class MainActivity : ComponentActivity() {
         homeBoard = preview
         updateHomePosition()
         return ui.home(nativeBridge.isPaired(), connectionSummary(), ::showAnalysisScreen,
-            ::openGames, ::showRepertoireLibrary, { showRepertoires() }, ::showProfileScreen,
+            ::openGames, { showLibrary("books") }, {showLibrary()}, ::showProfileScreen,
             ::showBoardEditor, privacyControl(), preview)
     }
 
@@ -612,7 +687,8 @@ class MainActivity : ComponentActivity() {
                 ui.row("\uf201", "Analysis board", action = ::showAnalysisScreen),
                 ui.row("\uf044", "Board editor", action = ::showBoardEditor),
                 ui.row("\uf009", "Games", action = ::openGames)))
-            addView(ui.group(ui.row("\uf02d", "Repertoire library", action = ::showRepertoireLibrary),
+            addView(ui.group(ui.row("\uf15c", "PGNs & analyses") { showLibrary() },
+                ui.row("\uf02d", "Repertoire library") { showLibrary("books") },
                 ui.row("\uf279", "Repertoire board") { showRepertoires() }))
             addView(ui.group(ui.row("\uf108", "Account / PC", action = ::showProfileScreen)))
             addView(privacyControl())
@@ -684,6 +760,7 @@ class MainActivity : ComponentActivity() {
             addView(list, matchFrame())
             addView(empty, matchFrame())
         }
+        gameList=list
         list.emptyView = empty
         archiveAdapter = GameArchiveAdapter().also { list.adapter = it }
         list.setOnScrollListener(object : AbsListView.OnScrollListener {
@@ -1077,6 +1154,7 @@ class MainActivity : ComponentActivity() {
                 refreshPrivacyDisplay()
                 setAnalysisActive(navigation.screen == ShellScreen.ANALYSIS && pendingArchivedGame == null && !pendingBoardEditor)
                 deliverPendingArchivedGame()
+                deliverLibrary()
                 if (pendingRepertoires) openRepertoirePage()
                 if (pendingBoardEditor) openBoardEditorPage()
             }
@@ -1244,6 +1322,7 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
     @JavascriptInterface fun getRepertoireSettings(): String = repertoireStore.settings()
     @JavascriptInterface fun saveRepertoireSettings(raw: String) { runCatching { repertoireStore.saveSettings(raw);repertoireBackups.edited() } }
     @JavascriptInterface fun cancelRepertoireLookup() { repertoireReads.cancel() }
+    @JavascriptInterface fun newBook() { activity.runOnUiThread {activity.newBook()} }
     @JavascriptInterface fun openRepertoireLibrary() { activity.runOnUiThread { activity.showRepertoireLibrary() } }
     @JavascriptInterface fun openRepertoireBackups() { activity.runOnUiThread { activity.showRepertoireBackups() } }
     fun resumeRepertoireBackup() { repertoireBackups.resume() }
@@ -1277,7 +1356,7 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
         }
     }
     @JavascriptInterface fun requestRepertoire(requestJson: String): String = newRequestId().also { id ->
-        val lookup = requestJson.length <= 128 * 1024 && runCatching { JSONObject(requestJson).optString("action") == "lookup" }.getOrDefault(false)
+        val lookup = requestJson.length <= 128 * 1024 && runCatching { JSONObject(requestJson).optString("action") in setOf("lookup","routes") }.getOrDefault(false)
         val read = if (lookup) repertoireReads.begin() else null
         repertoireExecutor.execute {
             try {
@@ -1288,6 +1367,7 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
                     "catalog" -> repertoireStore.catalog()
                     "edit" -> { repertoireStore.edit(request); repertoireBackups.edited();JSONObject().put("saved", true).put("undo", repertoireStore.undoInfo() ?: JSONObject.NULL) }
                     "undo" -> { repertoireStore.undo(request.getString("token")); repertoireBackups.edited();JSONObject().put("saved", true).put("undo", JSONObject.NULL) }
+                    "routes" -> repertoireStore.routes(request,read)
                     "lookup" -> {
                         emit("onNativeRepertoireMarker",id,repertoireStore.markers(request,read).toString()) { read!=null && repertoireReads.isCurrent(read) }
                         repertoireStore.lookup(request,read)
@@ -1433,6 +1513,67 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
 
     private val studyWorkspaces by lazy { StudyWorkspaceStore(studyPreferences) }
     private val studyDatabase by lazy { StudyDatabase(activity.filesDir,studyPreferences) }
+    private val shelf by lazy { StudyShelf(studyDatabase,repertoireStore) }
+    private val libraryIO=Executors.newSingleThreadExecutor()
+
+    @JavascriptInterface fun workspaceRevision(slot:String):Long =
+        if(StudyDatabase.validSlot(slot))studyDatabase.revision(false,slot) else -1
+
+    @JavascriptInterface fun libraryRequest(raw:String):String=newRequestId().also { id ->
+        val q=JSONObject(raw)
+        when(q.getString("action")){
+            "import","export" -> activity.runOnUiThread {activity.pickDocument(q.put("request",id))}
+            "explorer" -> {
+                val pending=PendingCall()
+                calls[id]=pending
+                executor.execute {
+                    val result=try {
+                        val key="explorer:"+q.getString("source")+":"+q.getString("id")
+                        val saved=JSONObject(studyDatabase.current(requested=key))
+                        if(saved.has("v"))saved.toString()
+                        else phone.explorerGame(q.getString("source"),q.getString("id")) { directRead(pending,it) }
+                            .state(key).put("fresh",true).toString()
+                    } catch(_:Exception){errorPayload("Could not open this completed game. Check your connection.")}
+                    calls.remove(id,pending)
+                    emit("onLibrary",id,result)
+                }
+            }
+            else -> libraryIO.execute {
+                val response=try {
+                    val result=shelf.run(q)
+                    if(q.optString("action")=="link")repertoireBackups.edited()
+                    result.toString()
+                } catch(e:Exception) {
+                    errorPayload(if(q.optString("action")=="link")"Use a common start position and a smaller PGN within the 4 MiB edit limit." else "This item could not be opened.")
+                }
+                emit("onLibrary",id,response)
+            }
+        }
+    }
+
+    internal fun document(q:JSONObject,uri:Uri?) {
+        libraryIO.execute {
+            val result=try {
+                val resolver=activity.contentResolver
+                when {
+                    uri==null -> JSONObject().put("cancel",true)
+                    uri.scheme!="content" -> error("Invalid document")
+                    q.getString("action")=="export" -> {
+                        requireNotNull(resolver.openOutputStream(uri,"wt")).bufferedWriter().use { shelf.export(q,it) }
+                        JSONObject().put("exported",true)
+                    }
+                    else -> {
+                        val name=resolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use {
+                            if(it.moveToFirst())it.getString(0) else null
+                        } ?: "Course.pgn"
+                        requireNotNull(resolver.openInputStream(uri)).bufferedReader().use { shelf.importFile(name,it) }
+                    }
+                }.toString()
+            } catch(_:Exception){errorPayload("PGN could not be read or written. Check the file and storage.")}
+            emit("onLibrary",q.optString("request"),result)
+        }
+    }
+
     @JavascriptInterface fun getSourceStudyState(): String = runCatching {studyDatabase.current(source=true)}.getOrDefault("{\"load_error\":true}")
     @JavascriptInterface fun saveStudyDelta(raw: String): String = studyDatabase.save(raw)
     @JavascriptInterface fun getStudyRevision(edited: Boolean): Long = studyDatabase.revision(edited)
@@ -1555,7 +1696,7 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
 
     @JavascriptInterface
     fun leaveAnalysis() {
-        activity.runOnUiThread { activity.showHomeScreen() }
+        activity.runOnUiThread { activity.leaveBoard() }
     }
 
     /** Forget locally first; remote self-revocation is deliberately best-effort. */
@@ -1601,6 +1742,7 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
         // Accepted edits are not obsolete navigation reads. Let queued writes reach
         // their durable transaction when the Activity is recreated or closed.
         repertoireExecutor.shutdown()
+        libraryIO.shutdown()
         analysisExecutor.shutdownNow()
         restHttp.dispatcher.executorService.shutdown()
         restHttp.connectionPool.evictAll()
@@ -1809,7 +1951,9 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
             return
         }
         try {
-            val payload = try { phone.detail(owner,gameId){directRead(pending,it)} } catch(e:Exception) {
+            val saved=JSONObject(studyDatabase.current(requested="game:$gameId"))
+            val payload = if(saved.has("v"))JSONObject().put("savedBoard",saved)
+                else try { phone.detail(owner,gameId){directRead(pending,it)} } catch(e:Exception) {
                 if(pending.isCanceled())throw e
                 executeJson(
                 pending,

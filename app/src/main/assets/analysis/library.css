@@ -1,0 +1,50 @@
+#library[hidden],#chapter-nav[hidden],#preview-pv[hidden]{display:none}
+#library{position:fixed;inset:0;display:flex;flex-direction:column;background:#2b2b2b;color:#efeee8;z-index:90;font:15px Noto}
+#library header{display:flex;gap:6px;align-items:center;background:#222;height:56px;padding-right:14px}
+#library header strong{font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#library main{flex:1;overflow:auto;padding:12px 14px 28px}
+#library button,#library input,.sample-game,#preview-pv button{appearance:none;display:block;width:100%;margin:0 0 6px;text-align:left;background:#363633;color:#eee;font:inherit;border:0;border-radius:14px;min-height:48px;padding:10px 14px}
+#library input{background:#242421;user-select:text;-webkit-user-select:text}
+#library header button,#chapter-nav button{font:28px Noto;min-width:42px;width:42px;background:none;border:0;color:#ddd;text-align:center;padding:0;margin:0}
+#library button:active,#library button.accent,#preview-pv button:last-child{background:#504834;color:#ffe4a3}
+#library h3{margin:18px 4px 10px;font-size:15px}
+#library p{margin:4px 4px 12px;color:#ccc;font-size:14px}
+#library p:empty{display:none}
+#library .shelf-row{display:flex;align-items:center;gap:14px;min-height:58px}
+#library .shelf-row span:nth-child(2){flex:1;overflow-wrap:anywhere}
+#library small{display:block;color:#b9b6ae;margin-top:3px}
+#library .fa{color:#d0b779;font-size:17px;width:20px;text-align:center}
+#library .fa:last-child{color:#afaba2;font-size:14px}
+#library .shelf-actions{display:flex;gap:7px;margin-bottom:6px}
+#library .shelf-actions button{text-align:center;background:#46443c;color:#edd49a}
+#chapter-nav{display:flex;align-items:center;flex:none;font-size:12px;color:#d4be86}
+#chapter-nav button:disabled{opacity:.35}
+.sample-game{display:flex;gap:6px;align-items:center;padding:8px 10px;border-bottom:1px solid #444;border-radius:0;margin:0}
+.sample-game span{flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.sample-game small{color:#bbb}
+.sample-game b{color:#ddc992}
+#preview-pv{display:flex;flex:none;gap:5px;align-items:center;background:#242422;font-size:12px;padding:4px}
+#preview-pv input{flex:1;min-width:40px;accent-color:#c4af75}
+#preview-pv output{white-space:nowrap;color:#ddd;min-width:58px}
+#preview-pv button{width:auto;margin:0;min-width:36px;min-height:38px;border-radius:9px;padding:6px 9px;text-align:center}
+#preview-pv [data-stop]{font-size:18px}
+#board.previewing :is(#arrows,.repertoire-book-marker,.hints){visibility:hidden}
+#board.previewing::after{content:'';position:absolute;inset:0;box-shadow:inset 0 0 0 2px #c4af75;z-index:9}
+.hints{position:absolute;inset:0;width:100%;height:100%;z-index:5;pointer-events:none;opacity:.76}
+.chapter-note{color:#e4dabd;padding:7px 12px;line-height:20px;max-height:54px;background:#403d34;overflow:hidden}
+.chapter-note.full{max-height:none;white-space:pre-wrap}
+.rep-route{color:#c8b07b;margin-left:6px}
+.rep-routes{display:flex;flex-wrap:wrap;gap:4px;padding-top:5px}
+.rep-routes button{min-height:36px;border:none;border-radius:10px;color:#cbd8cf;background:#3d4841;padding:5px 10px}
+#board .repertoire-book-marker[data-kind="information"],#board .repertoire-book-marker[data-kind="info-transposition"]{background:#865060;border-color:#ffc8cc}
+#board .repertoire-book-marker[data-kind="refutation"]{background:#287359;border-color:#caf5cb}
+#board .repertoire-book-marker.transposition:before{content:'⇄';position:absolute;top:-3px;left:-10px;color:#fff3bf;background:#383735;border-radius:50%;font:bold 12px Noto;padding:0 2px}
+.pv{touch-action:pan-y;user-select:none;-webkit-user-select:none}
+#library button:disabled{opacity:.62}
+.rep-settings .rep-card{min-height:48px;margin:4px 0;padding:7px 12px;border:0;border-radius:13px;background:#393937}
+.rep-settings .rep-card.checked{background:#494538}
+.rep-settings .rep-check{width:21px;height:21px;border-radius:50%;font-size:14px}
+.rep-settings .rep-card>span:last-child{display:flex;align-items:center;gap:8px;flex:1}
+.rep-settings .rep-card b{flex:1;overflow-wrap:anywhere}
+.rep-settings .rep-card small{margin:0;color:#ccc6bb}
+.rep-settings .rep-button{min-height:46px;border:0;border-radius:13px}
