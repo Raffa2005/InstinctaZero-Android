@@ -192,12 +192,15 @@ window.createOpeningTrainer=function(api){
   }
   let remaining=[],lesson=null,revealed=null,pendingSave=null;
   let transition,walking=false,autoPending=false,answerNode=null,pauseMove=null;
+  let tail=null,playingReply=false;
   function pause(){
-    if(!autoPending)return;
+    if(tail && api.current()===answerNode){autoPending=false;return;}
+    if(!autoPending && !tail)return;
+    tail=null;
     clearTimeout(transition);autoPending=false;paint();
   }
   function cancelTransition(){
-    clearTimeout(transition);walking=autoPending=false;
+    clearTimeout(transition);tail=null;walking=autoPending=false;
     app.classList.remove('training-playing');
   }
   function next(data){
@@ -255,11 +258,11 @@ window.createOpeningTrainer=function(api){
       const manual=revealed || (solved && !autoPending);
       const study=!away && studyNote() && api.tab()!=='repertoire' && !autoPending ? btn('study',icon('f075')+' Study') : '';
       controls=stopButton+prompt+(failed?btn('save-review','Save review'):study+(
-        manual?btn('next','Next',saving?'disabled':''):''));
+        manual?btn('next','Next',saving || tail?'disabled':''):''));
     }
     // Feedback belongs to this attempt, never to a position visited while studying it.
     const result=!card || busy || failed ? '' :
-      revealed && api.current()===point ? 'miss' :
+      revealed && (api.current()===point || api.current()===answerNode) ? 'miss' :
       solved && !lesson && api.current()===answerNode ? 'correct' : '';
     if(tools.dataset.result!==result)tools.dataset.result=result;
     if(controls!==lastTools)tools.innerHTML=lastTools=controls;
@@ -270,7 +273,7 @@ window.createOpeningTrainer=function(api){
   function edited(kind){
     if(!card){refreshStats();return;}
     if(kind==='comment' || kind==='reset_comment')return;
-    pause();
+    clearTimeout(transition);tail=null;pause();
     const previous=card;
     busy='Updating…';paint();
     send('refresh',{token:card.token,options,drill,branch:branchFen},data=>{
@@ -313,7 +316,28 @@ window.createOpeningTrainer=function(api){
     saveAnswer(answer.uci,false,()=>{});
     paint();
   }
+  function finishAnswer(){
+    if(saving || failed || tail?.waiting)return;
+    if(!tail?.reply){
+      tail=null;
+      if(autoPending)transition=setTimeout(continueQuestion,300);
+      paint();return;
+    }
+    const {reply}=tail;
+    transition=setTimeout(()=>{
+      if(!tail || api.current()!==answerNode)return;
+      tail=null;playingReply=true;
+      try{api.play(reply.uci);}finally{playingReply=false;}
+      if(autoPending)transition=setTimeout(continueQuestion,600);
+      paint();
+    },300);
+  }
+  function replies(reply){
+    if(!tail?.waiting || api.current()!==answerNode)return;
+    tail={reply};finishAnswer();
+  }
   function attempt(uci){
+    if(playingReply)return true;
     if(!card || solved || api.current()!==point || failed || saving || busy || draft)return;
     const answer=remaining.find(a=>a.uci===uci);
     if(!answer && uci!==revealed && card.answers.some(a=>a.uci===uci)){
@@ -323,6 +347,12 @@ window.createOpeningTrainer=function(api){
     }
     // Exploring an idea is not an attempt while an answer is on the board.
     // Back to training restores the same arrow and outstanding answers.
+    if(revealed===uci){
+      // Following the correction arrow is study, not a second grade.
+      solved=true;
+      tail=pauseMove?{waiting:true}:null;
+      return true;
+    }
     if(revealed || (lesson && uci!==lesson.uci))return;
     if(!answer){miss();return false;}
     answered.add(uci);remaining=remaining.filter(a=>a!==answer);
@@ -332,13 +362,12 @@ window.createOpeningTrainer=function(api){
     autoPending=mode==='always' || (mode!=='off' && !answer.new && !answer.lineEnd);
     // lineEnd schedules a pause before a different question, not necessarily a book leaf.
     message='✓ '+answer.san;
-    saveAnswer(uci,true,()=>{
-      if(autoPending)transition=setTimeout(continueQuestion,300);
-    });
+    tail=answer.lineEnd?{waiting:true}:null;
+    saveAnswer(uci,true,finishAnswer);
     return true;
   }
   function continueQuestion(){
-    autoPending=false;answerNode=pauseMove=null;
+    autoPending=false;tail=null;answerNode=pauseMove=null;
     if(!remaining.length){advance();return;}
     solved=false;lesson=remaining.find(a=>a.new);revealed=null;message='';
     returnToQuestion();
@@ -428,9 +457,12 @@ window.createOpeningTrainer=function(api){
     serial++;origin=info;books=[];options={};stats=null;loaded=failed=saving=drill=importing=solved=false;
     message=summary=busy='';app.classList.add('practising');
     paint();catalogue();
-  },back,close,attempt,paint,choose,dashboard,
+  },back,close,attempt,paint,choose,dashboard,replies,
     pause,studyNote,exploring,
-    played(node){answerNode=node;},
+    played(node){
+      answerNode=node;
+      if(playingReply)message+=' · '+node.san;
+    },
     moved(){
       if(answerNode && api.current()!==answerNode)pause();
       summary='';refreshStats();paint();
@@ -441,9 +473,9 @@ window.createOpeningTrainer=function(api){
     get feedback(){return !!revealed;},
     get atPause(){
       const node=api.current();
-      return !!pauseMove && node.parent===point && api.uci(node)===pauseMove;
+      return !!pauseMove && (node===answerNode || node.parent===point && api.uci(node)===pauseMove);
     },
     get showEngine(){return !draft && api.tab()==='engine';},
     get ids(){return card?card.reps:options.ids || [];},
-    get question(){return !!card && !solved;}};
+    get question(){return !!card && !solved && !revealed && api.current()===point;}};
 };

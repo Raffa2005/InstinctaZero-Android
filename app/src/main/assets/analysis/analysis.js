@@ -145,7 +145,14 @@
 
   function clearClickChoice() { const previous=clickChoice;clickChoice=null;if(clickInput)clickInput.cancel();if(previous)heading(); }
   function recentClickHistory() { const moves=[];for(let n=cursor;n && n.move && moves.length<2;n=n.parent)moves.push(n.move);return moves.reverse(); }
+  function shownTrainingMove(to) {
+    if(!trainingOrigin || practice.locked || (practice.showEngine && !practice.feedback))return;
+    const move=practice.arrow;
+    if(move?.slice(2,4)===to)return move;
+  }
   function destinationTap(to) {
+    const shown=shownTrainingMove(to);
+    if(shown)return playUci(shown);
     // A candidate advances only when its piece has been dragged back. A tap in
     // the resulting position is a fresh legal move (including a recapture).
     const resumed=clickChoice && !clickChoice.current && clickChoice.parent===cursor && clickChoice.to===to;
@@ -194,7 +201,8 @@
   }
   if(window.InstinctaClickChess)clickInput=window.InstinctaClickChess.bindDestinationInput({element:boardEl,ground,
     enabled:()=>!loadFailed && !restoring && !gameLoading && !editingPosition() && !promotionPicker && ground.state.movable.dests!==null,
-    canTap:to=>(!trainingOrigin || !practice.question) && settings.smartInput && legalMoves().some(move=>move.to===to),
+    canTap:to=>!!shownTrainingMove(to) || (!(trainingOrigin && (practice.question || practice.locked)) &&
+      settings.smartInput && legalMoves().some(move=>move.to===to)),
     tap:destinationTap,correction:()=>cursor.move || null,undo:dragBack,clear:clearClickChoice});
 
   function refreshBoardBounds(runtime, element, redraw) {
@@ -1422,6 +1430,7 @@
   repertoirePanel = window.createRepertoirePanel ? window.createRepertoirePanel({
     isActive:() => analysisActive && !gameLoading && !editingPosition(),
     trainingIds:()=>trainingOrigin?practice.ids:null,
+    trainingReplies:reply=>{if(trainingOrigin)practice.replies(reply);},
     studyNote:()=>trainingOrigin && tab==='repertoire'?practice.studyNote():null,
     trainingEdited:kind=>{if(trainingOrigin)practice.edited(kind);},
     key:() => studyContext.gameId || studyContext.course?.rep || (studyContext.repertoireId && 'board:'+studyContext.repertoireId),
@@ -1497,7 +1506,7 @@
     safe,request:repertoirePanel.request,archived:repertoirePanel.archived,
     privateText:privacy.text,current:()=>cursor,uci:moveUci,tab:()=>tab,
     atStart:()=>cursor===root && root.fen===START_FEN,fen:()=>repertoireContext().fen,
-    study:()=>setTab('repertoire'),
+    play:playUci,study:()=>setTab('repertoire'),
     lessonNotes:repertoirePanel.lessonNotes,atBookEnd:repertoirePanel.atBookEnd,
     studyActions:()=>privacy.html(repertoirePanel.studyActions()),
     bindActions:()=>repertoirePanel.bind(panel),

@@ -170,6 +170,14 @@
       }, download);
       if(!requestId)complete?.(error);
     }
+    function trainingReplies(){
+      if(!api.trainingIds?.())return;
+      const moves=results.flatMap(rep=>(rep.moves || []).filter(m=>m.theory && !m.own &&
+        !muted.has(rep.id+'|'+rep.fen+'|'+m.uci)));
+      // Prefer a main reply; never cut off a continuation in another book.
+      const endings=moves.filter(m=>m.end_of_line && !moves.some(other=>other.uci===m.uci && !other.end_of_line));
+      api.trainingReplies?.(endings.find(m=>!m.alternative) || endings[0]);
+    }
     function refresh() {
       stopLookup();
       const current = generation;
@@ -179,6 +187,7 @@
       api.render(); // Clear old play/edit targets; known markers appear before the native call.
       const needIntersection=api.repertoireVisible?.() && !results.every(rep=>Number.isInteger(rep.intersection));
       if (suspended || !ids.length || (cached?.complete && !needIntersection)) {
+        if(!suspended)trainingReplies();
         if (cached) { cache.delete(key); cache.set(key,cached);laterRoutes(); }
         return;
       }
@@ -186,7 +195,7 @@
         if (current !== generation) return;
         if (data.event === 'error') error = data.message;
         else { error = ''; results = data.results || []; cacheResult(context,ids,results); }
-        updateMarker(); api.render();laterRoutes();
+        updateMarker(); api.render();laterRoutes();trainingReplies();
       });
     }
     const button = (action, text, extra = '') => '<button class="rep-button" data-rep-action="' + action + '" ' + extra + '>' + text + '</button>';

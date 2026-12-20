@@ -67,7 +67,7 @@ test('destination gestures preserve selection, cancel movement/multitouch and ma
 async function controller(fen=new Chess().fen()) {
   const source=await readFile(new URL('../../app/src/main/assets/analysis/analysis.js',import.meta.url),'utf8');
   const take=(name,end)=>source.slice(source.indexOf('  function '+name),source.indexOf(end,source.indexOf('  function '+name)+1));
-  const functions=['color','history','legalMoves','legalDests','sync','mainlineChild','remember','commitMove','clearClickChoice','recentClickHistory','destinationTap','forgetBranch'].map(name=>take(name,'\n  function ')).join('\n')+take('dragBack','\n  if(window.InstinctaClickChess)');
+  const functions=['color','history','legalMoves','legalDests','sync','mainlineChild','remember','commitMove','clearClickChoice','recentClickHistory','shownTrainingMove','destinationTap','forgetBranch'].map(name=>take(name,'\n  function ')).join('\n')+take('dragBack','\n  if(window.InstinctaClickChess)');
   const make=new Function('Chess','model','fen','EngineCache',`
     const chess=new Chess(fen),root={id:0,fen:chess.fen(),children:[],parent:null};
     const visibleRank=()=>null;
