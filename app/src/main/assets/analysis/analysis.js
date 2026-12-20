@@ -114,7 +114,13 @@
     const projected = projectAnalysisToChild(engine.stats, uci, settings.nodes); let move;
     try { move = chess.move({ from, to, promotion }); } catch (_) { move = null; }
     if (!move) { sync(null); return; }
-    const answered=trainingOrigin && practice.attempt(uci);
+    const answered=trainingOrigin ? practice.attempt(uci) : undefined;
+    if(answered===false){
+      // A missed or duplicate answer must not become a notation branch.
+      chess.load(cursor.fen);
+      sync(cursor.move?[cursor.move.from,cursor.move.to]:null);
+      return;
+    }
     const child = remember(move, number, mover);
     if(answered && child!==mainlineChild(child.parent))promoteVariation(child);
     if (projected && (!child.analysisCache || child.analysisCache.inherited)) child.analysisCache = projected;
@@ -932,7 +938,7 @@
     const useFish = !(settings.enabled && lines.length);
     if(useFish) lines = (fish.server && fish.pcLines.length) ? fish.pcLines : fish.phoneLines;
     const defs = arrows.querySelector('defs').outerHTML;
-    if(trainingOrigin && practice.arrow && !practice.showEngine){
+    if(trainingOrigin && practice.arrow && (practice.feedback || !practice.showEngine)){
       arrows.innerHTML=defs+arrowLine(practice.arrow,'blue',11,14);return;
     }
     if ((trainingOrigin ? !practice.showEngine : !settings.showArrows) || !lines.length) { arrows.innerHTML = defs; return; }
@@ -1458,7 +1464,7 @@
   }
   practice=window.createOpeningTrainer({
     safe,request:repertoirePanel.request,archived:repertoirePanel.archived,
-    privateText:privacy.text,play:playUci,current:()=>cursor,tab:()=>tab,
+    privateText:privacy.text,current:()=>cursor,tab:()=>tab,
     atStart:()=>cursor===root && root.fen===START_FEN,fen:()=>repertoireContext().fen,
     stats:()=>setTab('progress'),panel,showStats:()=>tab==='progress' && !panelView,arrows:()=>renderArrows(engine.lines),refresh:()=>{if(tab==='repertoire')repertoirePanel.refresh();},
     caption(text){

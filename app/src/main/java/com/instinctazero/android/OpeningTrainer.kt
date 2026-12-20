@@ -18,6 +18,7 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
         execSQL("CREATE TABLE IF NOT EXISTS options(id INTEGER PRIMARY KEY, value TEXT)")
     }
     private class Step(val parent:Step?,val fen:String,val uci:String,val san:String,val optional:Boolean,val choice:Boolean=false) {
+        val depth:Int=(parent?.depth ?: -1)+1
         fun path()=generateSequence(this){it.parent}.takeWhile { it.uci.isNotEmpty() }.toList().asReversed()
     }
     private class Card(val rep:String,val name:String,val before:Step,val move:String,val san:String,val role:String,val game:Int) {
@@ -185,13 +186,23 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
     // position. Equal moves in overlapping books are asked just once.
     private fun order(positions:Map<String,List<Card>>,now:Long):List<Question> {
         val pending=linkedMapOf<String,Question>()
+        val early=hashSetOf<String>()
         familiarity.clear()
         for((fen,cards) in positions){
             val earliest=cards.minOf { progress[it.key]?.due ?: 0L }
             familiarity[fen]=cards.minOf { c->progress[c.key]?.let { (it.due-it.last)/ReviewSchedule.DAY } ?: 0L }
-            if(drill || earliest<=now)pending[fen]=Question(cards)
+            if(!drill && earliest>now){
+                val close=cards.any { c->
+                    val state=progress.getValue(c.key)
+                    val interval=state.due-state.last
+                    interval>=ReviewSchedule.DAY && interval<7*ReviewSchedule.DAY && state.due-now<=interval/5
+                }
+                if(!close)continue
+                early.add(fen)
+            }
+            pending[fen]=Question(cards)
         }
-        if(drill)return pending.values.toList()
+        if(drill || pending.isEmpty())return pending.values.toList()
         fun priority(q:Question):Double {
             val card=q.route
             // Discount a nearby ancestor's exposure for unseen lines. Do not
@@ -216,22 +227,71 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
             }
             return relevance*need
         }
-        // Stable bands keep nearby lessons together in course order. A common
-        // new continuation can outrank a stale sideline. Always lead it in
-        // with its own pending ancestors, even if they scored lower.
-        val bands=pending.values.groupBy { kotlin.math.floor(kotlin.math.ln(priority(it))/.32).toInt() }
+        // Connect each question to the closest earlier review on its own
+        // route. A well-known position stays in the lead-in, not in the quiz.
+        // Strictly shorter canonical routes keep transpositions acyclic.
+        class Line(val cards:List<Card>,val ordinal:Int,parentScheduled:Boolean){
+            val children=mutableListOf<Line>()
+            val before=cards.first().before
+            val near=before.fen in early
+            // Retain already known forks for clustering, but only pull a
+            // near-due move forward below an actually scheduled question.
+            val question=if(near && !parentScheduled)null else pending[before.fen]
+            val scheduled=parentScheduled || question!=null
+            var score=when { question==null -> -1.0;near -> 0.0;else -> priority(question) }
+        }
+        val roots=mutableListOf<Line>()
+        val lines=hashMapOf<String,Line>()
+        val ordered=positions.values.withIndex().sortedBy { it.value.first().before.depth }
+        for((i,cards) in ordered){
+            val card=cards.first()
+            var step=card.before
+            var parent:Line?=null
+            while(step.parent!=null){
+                val before=step.parent!!
+                val prior=lines[before.fen]
+                if(prior!=null && prior.before.depth<card.before.depth &&
+                    prior.cards.any { it.rep==card.rep && it.move==step.uci }){
+                    parent=prior;break
+                }
+                step=before
+            }
+            val line=Line(cards,i,parent?.scheduled==true)
+            lines[card.before.fen]=line
+            if(parent==null)roots.add(line) else parent.children.add(line)
+        }
+        // A frequency/recall score picks which line to enter. Stay on its
+        // strongest continuation until the end. At a fork, give nearby
+        // siblings a bounded bonus over opening a different system.
+        for((_,cards) in ordered.asReversed()){
+            val line=lines.getValue(cards.first().before.fen)
+            line.children.removeAll { it.score<0.0 }
+            line.children.sortByDescending { it.score }
+            line.score=maxOf(line.score,line.children.firstOrNull()?.score ?: -1.0)
+        }
+        val ranking=compareByDescending<Line> { it.score }.thenBy { it.ordinal }
+        val frontier=java.util.PriorityQueue(ranking)
+        roots.filterTo(frontier) { it.score>0.0 }
+        val nearby=ArrayDeque<Line>()
         return buildList {
-            for(band in bands.keys.sortedDescending()){
-                val books=bands.getValue(band).groupBy { it.route.rep }
-                val previous=lastOrNull()?.route?.rep
-                for(rep in books.keys.sortedBy { it!=previous })for(q in books.getValue(rep)){
-                    val card=q.route
-                    if(card.before.fen !in pending)continue
-                    for(step in card.before.path()){
-                        val before=step.parent!!.fen
-                        if(pending[before]?.cards?.any { it.rep==rep }==true)add(pending.remove(before)!!)
+            while(frontier.isNotEmpty() || nearby.isNotEmpty()){
+                val local=nearby.lastOrNull()
+                val best=frontier.peek()
+                var line=if(local!=null && (best==null || local.score*2.0>=best.score))
+                    nearby.removeLast() else {
+                        // Losing the current thread also loses its bonus.
+                        frontier.addAll(nearby);nearby.clear()
+                        frontier.remove()
                     }
-                    pending.remove(card.before.fen)?.let(::add)
+                while(true){
+                    line.question?.let(::add)
+                    if(line.children.isEmpty())break
+                    for(i in line.children.lastIndex downTo 1){
+                        val sibling=line.children[i]
+                        if(sibling.score<=0.0)continue
+                        if(line.before.depth<2)frontier.add(sibling) else nearby.addLast(sibling)
+                    }
+                    line=line.children.first()
                 }
             }
         }

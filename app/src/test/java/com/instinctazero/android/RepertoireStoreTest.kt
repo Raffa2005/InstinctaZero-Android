@@ -89,6 +89,34 @@ class RepertoireStoreTest {
         assertEquals("e2e4",trainer().handle(start).getString("answer"))
     }
 
+    @Test fun followSelectedLineBeforeHigherScoringSiblingWithoutQuizzingWellKnownMoves() {
+        val today=200*ReviewSchedule.DAY
+        val engine=OpeningTrainer(store,context.filesDir){today}
+        val settings=JSONObject().put("ids",JSONArray(listOf("white")))
+        val q=JSONObject().put("action","training_start").put("options",settings)
+        val start=listOf("e2e4","e7e5")
+        val deeper=start+listOf("g1f3","b8c6")
+        addLine(deeper+"f1b5")
+        val seed=engine.prepareSeed(q)
+        fun key(moves:List<String>,move:String="")=RepertoirePositionBook.edgeKey(fen(moves),move)
+        val dates=JSONObject().put(key(emptyList(),"e2e4"),JSONArray(listOf(today)))
+        val counts=JSONObject().put(key(start),500).put(key(listOf("e2e4","f7f6")),100).put(key(deeper),1)
+        val data=JSONObject().put("games",600).put("played",dates).put("positions",counts)
+        fun answers():List<String> {
+            engine.initialize(seed,data)
+            var step=engine.handle(q)
+            return buildList { while(step.has("answer")){
+                add(step.getString("answer"))
+                step=engine.handle(JSONObject().put("action","training_next").put("token",step.getString("token")))
+            } }
+        }
+        assertEquals(listOf("g1f3","f1b5","d2d4"),answers())
+        dates.put(key(deeper,"f1b5"),JSONArray(listOf(today-42*3_600_000L)))
+        assertEquals(listOf("g1f3","f1b5","d2d4"),answers()) // near due
+        dates.put(key(deeper,"f1b5"),JSONArray(listOf(today,today-9*ReviewSchedule.DAY)))
+        assertEquals(listOf("g1f3","d2d4"),answers())
+    }
+
     @Test fun historyResetIsScopedRepeatableAndStatsRespectBranchAndNewMoves() {
         val today=100*ReviewSchedule.DAY
         val engine=OpeningTrainer(store,context.filesDir){today}

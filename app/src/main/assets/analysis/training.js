@@ -111,7 +111,7 @@ window.createOpeningTrainer=function(api){
     busy='Preparing…';paint();
     send('start',{options,drill,branch:scoped?api.fen():''},next);
   }
-  let remaining=[],missed=false,revealing=false,credited=new Set(),pendingSave=null;
+  let remaining=[],revealed=null,pendingSave=null;
   let transition,walking=false;
   function cancelTransition(){
     clearTimeout(transition);walking=false;
@@ -123,8 +123,8 @@ window.createOpeningTrainer=function(api){
       const text=seen?(drill?'Drilled ':'Reviewed ')+seen+' positions':data.available?'Nothing due':'No matching moves';
       stop();summary=text;paint();return;
     }
-    stats=data.stats;card=data;solved=failed=missed=false;message='';
-    remaining=[...card.answers];credited.clear();point=null;
+    stats=data.stats;card=data;solved=failed=false;message='';
+    remaining=[...card.answers];revealed=point=null;
     const steps=api.position(card);
     function follow(){
       if(!steps.length){
@@ -138,7 +138,7 @@ window.createOpeningTrainer=function(api){
   }
   function stop(){
     ++serial;cancelTransition();
-    card=point=null;remaining=[];pendingSave=null;busy=message='';failed=saving=missed=solved=false;
+    card=point=null;remaining=[];pendingSave=null;busy=message='';failed=saving=solved=false;revealed=null;
     request({action:'training_stop'},()=>{});
     branch=false;api.arrows();api.refresh();refreshStats();paint();
   }
@@ -150,13 +150,12 @@ window.createOpeningTrainer=function(api){
     title.disabled=!books.length || !!busy || saving || failed || solved;
     const caption='<span>'+label+'</span>'+(!books.length?'':icon('f107'));
     if(caption!==lastTitle)title.innerHTML=lastTitle=caption;
-    const at=api.current()===point;
     const status=busy || message || (summary.startsWith('Check')?'Check paired PC':
       summary.startsWith('No matching games')?'No matches':summary.includes('initialized')?'Reviews initialized':summary);
     let controls;
     const stopButton=btn('stop',icon('f04d'),'aria-label="Stop training" '+(saving?'disabled':''));
     if(busy)controls=(branch?stopButton:'')+'<span role="status">'+busy+'</span>';
-    else if(!loaded)controls=message?btn('reload','Retry'):'';
+    else if(!loaded)controls=message?btn('reload','Reload'):'';
     else if(!books.length)controls=btn('library','Add a repertoire');
     else if(!card){
       const label=drill?'Drill':'Train';
@@ -164,8 +163,8 @@ window.createOpeningTrainer=function(api){
     }else{
       const count=card.answers.length>1 ? remaining.length+' to play' : '';
       const feedback=failed?'Not saved':message || (remaining.some(a=>a.new)?(count?'New · '+count:'New move'):count || (card.fen.split(' ')[1]==='w'?'White to move':'Black to move'));
-      controls=stopButton+'<span role="status">'+safe(feedback)+'</span>'+(failed?btn('retry','Retry save'):
-        solved || saving?'':(at?'':btn('return','Retry'))+btn('reveal','Show move'));
+      controls=stopButton+'<span role="status">'+safe(feedback)+'</span>'+(failed?btn('save-review','Save review'):
+        revealed?btn('next','Next',saving?'disabled':''):solved || saving?'':btn('reveal','Show move'));
     }
     if(controls!==lastTools)tools.innerHTML=lastTools=controls;
     const count=card?(drill?'Drill':'Review')+' · '+(card.total-card.index-Number(solved && !remaining.length))+' left':status || 'Training';
@@ -177,41 +176,56 @@ window.createOpeningTrainer=function(api){
     send('next',{token:card.token},next);
   }
   function saveAnswer(uci,correct,done){
-    if(drill || credited.has(uci)){done();return;}
+    if(drill){done();return;}
     pendingSave=()=>saveAnswer(uci,correct,done);
     saving=true;failed=false;
     send('grade',{token:card.token,uci,correct},data=>{
-      credited.add(uci);saving=false;pendingSave=null;
+      saving=false;pendingSave=null;
       stats=data.stats;done();paint();
     });
   }
+  function reveal(reason){
+    if(revealed || solved || !remaining.length)return;
+    const answer=remaining.find(a=>a.new) || remaining[0];
+    remaining=remaining.filter(a=>a!==answer);
+    revealed=answer.uci;
+    message=reason+answer.san;
+    // The board stays on the question. Only the exposed answer needs an
+    // earlier review; never score a previously accepted alternative twice.
+    api.arrows();
+    saveAnswer(answer.uci,false,()=>{});
+    paint();
+  }
   function attempt(uci){
     if(!card || solved || api.current()!==point || failed || saving || busy || draft)return;
-    const answer=remaining.find(a=>a.uci===uci);
-    if(!answer){
-      if(card.answers.some(a=>a.uci===uci)){message='Already played';return;}
-      message='Not in line';missed=true;
-      // Do not guess which alternative was forgotten. Record an identifiable
-      // lapse now, or defer it to the last outstanding answer.
-      if(remaining.length===1)saveAnswer(remaining[0].uci,false,()=>{});
+    if(revealed){
+      // Analysis remains available after feedback, but a completed answer
+      // cannot be entered a second time on the question board.
+      if(uci!==revealed && card.answers.some(a=>a.uci===uci) && !remaining.some(a=>a.uci===uci))return false;
       return;
     }
-    const correct=!revealing && !(missed && remaining.length===1);
+    const answer=remaining.find(a=>a.uci===uci);
+    if(!answer){
+      const prior=card.answers.find(a=>a.uci===uci);
+      reveal(prior?prior.san+' repeated → ':'Missed · ');
+      return false;
+    }
     remaining=remaining.filter(a=>a!==answer);
-    solved=true;
-    message=(correct?'✓ ':'')+answer.san;
-    if(!correct)missed=false;
-    saveAnswer(uci,correct,()=>{
-      transition=setTimeout(()=>{
-        if(remaining.length){solved=false;retry();}
-        else advance();
-      },correct?300:700);
+    solved=true;message='✓ '+answer.san;
+    saveAnswer(uci,true,()=>{
+      transition=setTimeout(continueQuestion,300);
     });
     return true;
   }
-  function retry(){
-    message='';
-    if(!api.returnTo(point)){api.position(card,true);point=api.current();}
+  function continueQuestion(){
+    if(!remaining.length){advance();return;}
+    solved=false;revealed=null;message='';
+    returnToQuestion();
+  }
+  function returnToQuestion(){
+    if(api.current()!==point && !api.returnTo(point)){
+      api.position(card,true);point=api.current();
+    }
     api.arrows();paint();
   }
   function initialize(){
@@ -249,13 +263,9 @@ window.createOpeningTrainer=function(api){
     if(key==='drill' || key==='spaced'){drill=key==='drill';paint();return;}
     if(key==='all-start' || key==='branch')return start(key==='branch');
     if(key==='stop')return stop();
-    if(key==='retry')return pendingSave?.();
-    if(key==='return')return retry();
-    if(key==='reveal'){
-      retry();revealing=true;
-      try{api.play(remaining[0].uci);}finally{revealing=false;}
-      paint();return;
-    }
+    if(key==='save-review')return pendingSave?.();
+    if(key==='next' && revealed && !saving && !failed)return continueQuestion();
+    if(key==='reveal'){returnToQuestion();reveal('');return;}
     if(key==='initialize'){
       picker.innerHTML='<div class="seed-confirm"><strong>Initialize from games?</strong><p>Replace reviews in '+draft.ids.length+' selected repertoire'+(draft.ids.length===1?'':'s')+' using your current account’s completed games on the PC. Unplayed moves will be new.</p>'+btn('cancel','Cancel')+btn('confirm','Initialize')+'</div>';
       return;
@@ -289,7 +299,8 @@ window.createOpeningTrainer=function(api){
     moved(){summary='';refreshStats();paint();},
     changed(){if(card)stop();else refreshStats();},
     get locked(){return !!(walking || card && (solved || saving || failed || busy));},
-    get arrow(){return card && !solved && api.current()===point?remaining.find(a=>a.new)?.uci:null;},
+    get arrow(){return card && !solved && api.current()===point?revealed || remaining.find(a=>a.new)?.uci:null;},
+    get feedback(){return !!revealed;},
     get showEngine(){return !draft && api.tab()==='engine';},
     get ids(){return card?card.reps:options.ids || [];},
     get question(){return !!card && !solved;}};
