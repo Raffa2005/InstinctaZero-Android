@@ -22,11 +22,30 @@ internal class Chapter(val headers: JSONObject, val initial: String) {
         parent.children.add(child)
         return child
     }
-    fun title():String {
-        val players=listOf("White","Black").map { headers.optString(it) }.filter { it.isNotBlank() && it!="?" }
-        return listOf(headers.optString("ChapterName"),headers.optString("Chapter"),players.joinToString(" – "),
-            headers.optString("Event"),headers.optString("Opening")).firstOrNull { it.isNotBlank() && it!="?" }
-            ?.take(160) ?: nodes.drop(1).take(6).joinToString(" ") { it.san }.ifBlank { "Starting position" }
+    fun title(extra:JSONObject?=null):String {
+        val tags=mutableMapOf<String,String>()
+        for(source in listOfNotNull(extra,headers)) for(key in source.keys()) {
+            val value=(source.opt(key) as? String)?.trim() ?: continue
+            if(value.isNotEmpty() && value!="?" && value!="*")tags[key.lowercase().replace("_","")]=value
+        }
+        val named=listOf("chaptername","chaptertitle","linename","line","title","name","chapter","section","studyname")
+            .firstNotNullOfOrNull { tags[it] }
+        val players=listOfNotNull(tags["white"],tags["black"]).filterNot {
+            it.lowercase() in setOf("player","opponent","white","black","unknown")
+        }.joinToString(" – ")
+        val event=tags["event"]?.takeUnless { it.lowercase() in setOf("casual game","training","?","unknown") }
+        val opening=listOfNotNull(tags["opening"],tags["variation"],tags["subvariation"]).distinct().joinToString(" · ")
+        return (named ?: players.ifEmpty { event ?: opening }).take(160)
+            .ifBlank { generateSequence(start.children.firstOrNull()) { it.children.firstOrNull() }
+                .take(6).joinToString(" ") { it.san }.ifBlank { "Starting position" } }
+    }
+    fun listing(n:Int,extra:JSONObject?=null):JSONObject {
+        val item=JSONObject().put("n",n).put("name",title(extra))
+        for(tag in listOf("White","Black","WhiteElo","BlackElo","Result","Event","Site","Round","Date","Opening","Variation","ECO")) {
+            val v=headers.optString(tag)
+            if(v.isNotBlank() && v!="?" && v!="*")item.put(tag,v)
+        }
+        return item
     }
     fun metadata(slot:String)=JSONObject().put("v",2).put("workspace",slot).put("initialFen",initial)
         .put("title",title()).put("subtitle",headers.optString("Result","*")).put("tab","moves")

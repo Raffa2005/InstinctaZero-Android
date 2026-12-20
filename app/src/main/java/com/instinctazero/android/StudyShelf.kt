@@ -59,16 +59,31 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
                 .put("count",r.getInt(2)).put("rep",r.getString(3)))
         }
         val boards=JSONArray()
-        db.rawQuery("SELECT b.slot,b.metadata,s.pinned FROM shelf s JOIN boards b ON b.slot=s.slot ORDER BY s.pinned DESC,s.stamp DESC",null).use { r ->
+        db.rawQuery("SELECT b.slot,b.metadata,s.pinned FROM shelf s JOIN boards b ON b.slot=s.slot WHERE s.stamp>=0 ORDER BY s.pinned DESC,s.stamp DESC",null).use { r ->
             var recent=0
             while(r.moveToNext()){
                 if(r.getInt(2)==0 && ++recent>32)break
                 val m=JSONObject(r.getString(1))
                 boards.put(JSONObject().put("slot",r.getString(0)).put("name",m.optString("title")).put("pinned",r.getInt(2)==1)
-                    .put("ply",m.optJSONArray("cursor")?.length() ?: 0))
+                    .put("ply",m.optJSONArray("cursor")?.length() ?: 0)
+                    .put("black",m.optBoolean("black")).put("last",m.optJSONArray("cursor")?.let { it.optString(it.length()-1) })
+                    .put("fen",m.optString("previewFen").ifEmpty { preview(db,r.getString(0),m) }))
             }
         }
         JSONObject().put("files",files).put("boards",boards).put("books",books.catalog().getJSONArray("repertoires"))
+    }
+    private fun preview(db:SQLiteDatabase,slot:String,meta:JSONObject):String {
+        var fen=meta.getString("initialFen")
+        var parent=0
+        val path=meta.optJSONArray("cursor") ?: return fen
+        for(i in 0 until path.length()) {
+            db.rawQuery("SELECT m.id,d.fen FROM moves m JOIN details d USING(slot,id) WHERE m.slot=? AND m.parent=? AND m.uci=?",
+                arrayOf(slot,parent.toString(),path.getString(i))).use { r ->
+                if(!r.moveToFirst())return fen
+                parent=r.getInt(0);fen=r.getString(1)
+            }
+        }
+        return fen
     }
     private fun fromBoard(slot:String):Chapter {
         val state=JSONObject(studies.current(requested=slot))
@@ -146,14 +161,32 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
         val out=JSONArray()
         if(file.isNotBlank())studies.open().use { db ->
             db.rawQuery("SELECT slot,metadata FROM boards WHERE slot GLOB ? ORDER BY length(slot),slot",arrayOf("pgn:$file:*")).use { r ->
-                while(r.moveToNext())out.put(JSONObject().put("n",r.getString(0).substringAfterLast(':').toInt())
-                    .put("name",JSONObject(r.getString(1)).getString("title")))
+                while(r.moveToNext()){
+                    val meta=JSONObject(r.getString(1))
+                    val chapter=Chapter(meta.optJSONObject("headers") ?: JSONObject(),meta.getString("initialFen"))
+                    val info=chapter.listing(r.getString(0).substringAfterLast(':').toInt())
+                    if(info.getString("name")=="Starting position")info.put("name",meta.optString("title"))
+                    out.put(info)
+                }
             }
         } else books.librarySource().use { db ->
             val local=db.rawQuery("SELECT local FROM uz_library WHERE rep=?",arrayOf(rep)).use {it.moveToFirst() && it.getInt(0)==1}
             if(local)out.put(JSONObject().put("n",1).put("name","My lines"))
-            else db.rawQuery("SELECT game_number,headers FROM games WHERE repertoire_id=? ORDER BY game_number",arrayOf(rep)).use { r ->
-                while(r.moveToNext())out.put(JSONObject().put("n",r.getInt(0)).put("name",Chapter(JSONObject(r.getString(1)),Chapter.START).title()))
+            else db.rawQuery("SELECT * FROM games WHERE repertoire_id=? ORDER BY game_number",arrayOf(rep)).use { r ->
+                val metadata=r.getColumnIndex("metadata")
+                while(r.moveToNext()) {
+                    val n=r.getInt(r.getColumnIndexOrThrow("game_number"))
+                    val extra=if(metadata<0)null else r.getString(metadata)?.let { JSONObject(it) }
+                    val chapter=Chapter(JSONObject(r.getString(r.getColumnIndexOrThrow("headers"))),Chapter.START)
+                    val info=chapter.listing(n,extra)
+                    if(info.getString("name")=="Starting position"){
+                        val moves=db.rawQuery("SELECT san FROM nodes WHERE repertoire_id=? AND game_number=? AND san IS NOT NULL ORDER BY id LIMIT 6",arrayOf(rep,n.toString())).use { rows ->
+                            buildList { while(rows.moveToNext())add(rows.getString(0)) }.joinToString(" ")
+                        }
+                        if(moves.isNotBlank())info.put("name",moves)
+                    }
+                    out.put(info)
+                }
             }
         }
         return out
@@ -225,7 +258,7 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
         }
     }
 
-    private fun find(target:String,approximate:Boolean,only:String):JSONArray {
+    private fun find(target:String,approximate:Boolean,only:String,fileId:String,analyses:Boolean):JSONArray {
         val wanted=RepertoireStore.position(target)
         val hits=mutableListOf<JSONObject>()
         val side=wanted.substringAfter(' ').first()
@@ -247,10 +280,12 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
             for(i in 0..63)if(actual[i]!=pattern[i] && ++cost>6)return 100
             return cost.coerceAtLeast(1)
         }
-        if(only.isEmpty())studies.open().use { db ->
+        if(analyses || fileId.isNotBlank())studies.open().use { db ->
             val best=mutableMapOf<String,JSONObject>()
-            val filter=if(approximate)"" else "WHERE d.fen=?"
-            db.rawQuery("SELECT d.slot,d.fen,d.id FROM details d $filter",if(approximate)null else arrayOf(wanted)).use { r ->
+            val scope=if(analyses)"slot NOT GLOB 'pgn:*' AND slot NOT GLOB 'rep:*'" else "slot GLOB ?"
+            val args=if(analyses)emptyArray<String>() else arrayOf("pgn:$fileId:*")
+            val filter=if(approximate)"" else " AND fen=?"
+            db.rawQuery("SELECT slot,fen,id FROM details WHERE $scope$filter",if(approximate)args else args+wanted).use { r ->
                 while(r.moveToNext()){
                     val diff=distance(r.getString(1))
                     if(diff>6)continue
@@ -259,18 +294,20 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
                     best[key]=JSONObject().put("slot",key).put("target",r.getString(1)).put("node",r.getInt(2)).put("distance",diff)
                 }
             }
-            db.rawQuery("SELECT slot,metadata,c.id,c.name,c.rep FROM boards LEFT JOIN courses c ON substr(slot,5,32)=c.id ORDER BY boards.rowid DESC",null).use { r ->
+            db.rawQuery("SELECT slot,metadata FROM boards WHERE $scope ORDER BY length(slot),slot",args).use { r ->
                 while(r.moveToNext()){
-                    val hit=best[r.getString(0)] ?: continue
-                    if(!r.isNull(2)){
-                        if(!r.isNull(4))continue // Search the current, edited book below.
-                        hit.put("file",r.getString(2)).put("courseName",r.getString(3))
-                            .put("n",r.getString(0).substringAfterLast(':').toInt())
-                    }
+                    val slot=r.getString(0)
                     val meta=JSONObject(r.getString(1))
+                    val initial=RepertoireStore.position(meta.getString("initialFen"))
+                    val diff=distance(initial)
+                    val hit=if(diff<=6 && diff<=(best[slot]?.optInt("distance") ?: 100))
+                        JSONObject().put("slot",slot).put("target",initial).put("node",0).put("distance",diff)
+                    else best[slot] ?: continue
+                    if(!analyses)hit.put("file",fileId).put("n",slot.substringAfterLast(':').toInt())
                     hits.add(hit.put("name",meta.optString("title")).put("ply",meta.optJSONArray("cursor")?.length() ?: 0))
                 }
             }
+            return JSONArray(hits.sortedBy { it.getInt("distance") })
         }
         val catalog=books.catalog().getJSONArray("repertoires")
         books.librarySource().use { db ->
@@ -290,6 +327,7 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
                     val overlay=Overlay(books.bookEdits(rep))
                     for(index in 1..chapters(file,rep).length()){
                         val page=page(file,rep,index,db,overlay)
+                        offer(index,RepertoireStore.position(page.initial),0,"")
                         page.walk { p,_->offer(index,RepertoireStore.position(p.fen),0,p.san) }
                     }
                 } else {
@@ -313,7 +351,18 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
                         }
                     }
                 }
-                hits.addAll(best.values)
+                if(best.isNotEmpty()){
+                    val rows=chapters(file,rep)
+                    for(j in 0 until rows.length()){
+                        val row=rows.getJSONObject(j)
+                        best[row.getInt("n")]?.apply {
+                            put("count",rows.length())
+                            put("courseName",book.getString("name"))
+                            put("name",row.getString("name"))
+                        }
+                    }
+                    hits.addAll(best.values)
+                }
             }
         }
         return JSONArray(hits.sortedBy { it.getInt("distance") })
@@ -342,7 +391,17 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
         require(slot.isEmpty() || StudyDatabase.validSlot(slot))
         return when(q.getString("action")){
             "library" -> library()
-            "search" -> JSONObject().put("hits",find(q.getString("fen"),q.optBoolean("near"),rep))
+            "close" -> write { db ->
+                db.execSQL("UPDATE shelf SET stamp=-1 WHERE slot=? AND pinned=0",arrayOf(slot))
+                JSONObject().put("closed",true)
+            }
+            "delete" -> write { db ->
+                require(slot.startsWith("saved:"))
+                require(db.rawQuery("SELECT 1 FROM shelf WHERE slot=? AND pinned=1 AND slot NOT IN (SELECT slot FROM active)",arrayOf(slot)).use { it.moveToFirst() })
+                for(table in listOf("moves","details","boards","shelf"))db.delete(table,"slot=?",arrayOf(slot))
+                JSONObject().put("deleted",true)
+            }
+            "search" -> JSONObject().put("hits",find(q.getString("fen"),q.optBoolean("near"),rep,if(rep.isEmpty())file else "",q.optBoolean("analyses")))
             "save" -> snapshot(slot,q.getString("name").trim().take(100).ifEmpty { "Analysis" })
             "link" -> link(file,q.getString("side"))
             "list" -> JSONObject().put("rows",chapters(file.ifEmpty { fileFor(rep) },rep))

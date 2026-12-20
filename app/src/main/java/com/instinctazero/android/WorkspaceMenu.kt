@@ -130,32 +130,50 @@ internal class WorkspaceMenu(private val context: Context) {
 
     fun home(paired: Boolean, connection: String, analysis: () -> Unit, games: () -> Unit,
              library: () -> Unit, files: () -> Unit, profile: () -> Unit, editor: () -> Unit,
-             privacy: View? = null, preview: GameThumbnailView? = null): View = scroll(column().apply {
-        setPadding(dp(16), dp(14), dp(16), dp(16))
-        addView(row("\uf201", "Analysis board", forward = preview == null, action = analysis).apply {
-            minimumHeight = dp(64)
-            background = feedback(highlight, 17)
-            if (preview != null) addView(preview.apply {
-                background = round(highlight, 6)
-                clipToOutline = true
-            }, LayoutParams(dp(48), dp(48)))
-        })
-        fun compact(symbol:String, label:String, open:()->Unit) = strip().apply {
+             preview: GameThumbnailView? = null): View = scroll(column().apply {
+        setPadding(dp(16),dp(18),dp(16),dp(18))
+        addView(strip().apply {
             isFocusable=true
-            contentDescription=label
-            minimumHeight=dp(49)
-            setPadding(dp(16),dp(5),dp(16),dp(5))
-            background=feedback(surface,16)
-            addView(glyph(symbol,16f),LayoutParams(dp(23),dp(30)).apply { marginEnd=dp(12) })
-            addView(text(label,15f),LayoutParams(0,WRAP_CONTENT,1f))
-            setOnClickListener { open() }
-        }
-        addView(group(compact("\uf044","Board editor",editor),compact("\uf009","Games",games),
-            compact("\uf15c","PGNs & analyses",files),compact("\uf02d","Repertoires",library)))
-        addView(compact("\uf108","Account / PC",profile).apply {
-            if(!paired)addView(text("Pair",13f,true))
-            contentDescription="Account / PC. $connection"
+            contentDescription="Analysis board"
+            setPadding(dp(17),dp(14),dp(14),dp(14))
+            minimumHeight=dp(126)
+            background=feedback(highlight,22)
+            addView(column().apply {
+                addView(glyph("\uf201",21f),LayoutParams(dp(26),dp(32)))
+                addView(title("Analysis board",18f).apply { setPadding(0,dp(12),0,0) })
+            },LayoutParams(0,WRAP_CONTENT,1f))
+            if(preview!=null)addView(preview.apply {
+                background=round(highlight,7);clipToOutline=true
+            },LayoutParams(dp(104),dp(104)))
+            setOnClickListener { analysis() }
         })
-        if (privacy != null) addView(privacy)
+        fun tile(icon:String,label:String,action:()->Unit)=column().apply {
+            minimumHeight=dp(98)
+            gravity=Gravity.CENTER
+            setPadding(dp(4),dp(14),dp(4),dp(14))
+            background=feedback(surface,19)
+            contentDescription=label
+            isFocusable=true
+            addView(glyph(icon,21f),LayoutParams(dp(38),dp(32)))
+            addView(text(label,15f).apply { gravity=Gravity.CENTER;setPadding(0,dp(7),0,0) })
+            setOnClickListener { action() }
+        }
+        fun pair(a:View,b:View)=strip().apply {
+            setPadding(0,dp(10),0,0)
+            addView(a,LayoutParams(0,MATCH_PARENT,1f).apply {marginEnd=dp(10)})
+            addView(b,LayoutParams(0,MATCH_PARENT,1f))
+        }
+        addView(pair(tile("\uf044","Board editor",editor),tile("\uf009","Games",games)))
+        addView(pair(tile("\uf15c","PGNs & analyses",files),tile("\uf02d","Repertoires",library)))
+        addView(strip().apply {
+            minimumHeight=dp(60);gravity=Gravity.CENTER
+            background=feedback()
+            isFocusable=true
+            contentDescription="Account / PC. $connection"
+            addView(glyph("\uf108",15f),LayoutParams(dp(30),dp(32)))
+            addView(text("Account / PC",14f,true))
+            if(paired)addView(text("  •",15f).apply {setTextColor(gold)})
+            setOnClickListener { profile() }
+        })
     })
 }

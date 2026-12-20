@@ -116,18 +116,21 @@ internal class RepertoireIndexedBook(private val db:SQLiteDatabase,private val r
 
     /** A possible route, not a theory edge: after their move we have a legal
      * reply directly into coverage. Never infer through an intentional exclusion. */
-    fun routes(fen:String,side:String):JSONArray {
+    fun routes(fen:String,side:String,last:String="",previous:String=""):JSONArray {
+        // Suggestions only: don't advise either player to spend a tempo immediately
+        // rewinding their last move. Recorded moves and actual re-entries stay intact.
+        fun reverses(move:String,prior:String)=prior.length==4 && move==prior.takeLast(2)+prior.take(2)
         val out=JSONArray()
         if(fen.split(' ').getOrNull(1)==if(side=="white")"w" else "b")return out
         val legal=RepertoireLegalMoves.from(fen)
         facts(legal.map { it.fen })
-        val candidates=legal.filter { !active(it.fen) && transition(fen,it.uci)!=Transition.BLOCKED }
+        val candidates=legal.filter { !reverses(it.uci,previous) && !active(it.fen) && transition(fen,it.uci)!=Transition.BLOCKED }
         val replies=candidates.associateWith { check();RepertoireLegalMoves.from(it.fen) }
         facts(replies.values.flatten().map { it.fen })
         val possible=candidates.filter { replies.getValue(it).any { r->active(r.fen) } }
         readEdges(possible.map { it.fen });readAdjustments(possible.map { it.fen })
         for(move in possible) {
-            val reply=replies.getValue(move).find { active(it.fen) && transition(move.fen,it.uci) in listOf(Transition.MISSING,Transition.ACTIVE) } ?: continue
+            val reply=replies.getValue(move).find { !reverses(it.uci,last) && active(it.fen) && transition(move.fen,it.uci) in listOf(Transition.MISSING,Transition.ACTIVE) } ?: continue
             out.put(JSONObject().put("uci",move.uci).put("san",RepertoireLegalMoves.san(fen,move.uci))
                 .put("reply",RepertoireLegalMoves.san(move.fen,reply.uci)))
         }

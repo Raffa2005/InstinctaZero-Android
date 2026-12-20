@@ -144,9 +144,10 @@ internal class StudyDatabase(private val folder:File,private val legacy:SharedPr
                 }
                 revision=old+1
                 db.execSQL("INSERT OR REPLACE INTO boards VALUES(?,?,?)",arrayOf(slot,meta.toString(),revision))
+                db.execSQL("UPDATE shelf SET stamp=0 WHERE slot=? AND slot NOT IN (SELECT slot FROM active)",arrayOf(slot))
                 db.execSQL("UPDATE active SET slot=?",arrayOf(slot))
                 db.execSQL("INSERT OR IGNORE INTO shelf VALUES(?,0,NULL,0)",arrayOf(slot))
-                db.execSQL("UPDATE shelf SET stamp=? WHERE slot=?",arrayOf(System.currentTimeMillis(),slot))
+                db.execSQL("UPDATE shelf SET stamp=? WHERE slot=? AND stamp>=0",arrayOf(System.currentTimeMillis(),slot))
             }
         }
         JSONObject().put("saved",true).put("revision",revision).toString()

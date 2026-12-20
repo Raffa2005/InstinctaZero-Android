@@ -43,35 +43,23 @@ internal class ShellNavigation {
     var keypadOpen: Boolean = false
         private set
 
-    fun showHome() {
-        screen = ShellScreen.HOME
-        drawerOpen = false
-        keypadOpen = false
+    private val path=ArrayDeque<ShellScreen>()
+    private fun go(target:ShellScreen) {
+        if(target==ShellScreen.HOME)path.clear()
+        else if(screen!=target)path.addLast(screen)
+        screen=target
+        drawerOpen=false
+        keypadOpen=false
     }
-
-    fun showProfile() {
-        screen = ShellScreen.PROFILE
-        drawerOpen = false
-        keypadOpen = false
+    fun showHome()=go(ShellScreen.HOME)
+    fun showProfile()=go(ShellScreen.PROFILE)
+    fun showGames()=go(ShellScreen.GAMES)
+    fun showAnalysis()=go(ShellScreen.ANALYSIS)
+    fun showRepertoires()=go(ShellScreen.REPERTOIRES)
+    fun pop(){
+        screen=path.removeLastOrNull() ?: ShellScreen.HOME
+        drawerOpen=false;keypadOpen=false
     }
-
-    fun showGames() {
-        screen = ShellScreen.GAMES
-        drawerOpen = false
-        keypadOpen = false
-    }
-
-    fun showAnalysis() {
-        screen = ShellScreen.ANALYSIS
-        drawerOpen = false
-        keypadOpen = false
-    }
-    fun showRepertoires() {
-        screen = ShellScreen.REPERTOIRES
-        drawerOpen = false
-        keypadOpen = false
-    }
-
     fun openDrawer() {
         if (screen != ShellScreen.ANALYSIS) drawerOpen = true
     }
@@ -98,7 +86,7 @@ internal class ShellNavigation {
             ShellBackAction.RENDER_NATIVE
         }
         screen == ShellScreen.PROFILE || screen == ShellScreen.GAMES || screen == ShellScreen.REPERTOIRES -> {
-            showHome()
+            pop()
             ShellBackAction.RENDER_NATIVE
         }
         screen == ShellScreen.ANALYSIS -> ShellBackAction.REQUEST_ANALYSIS_BACK

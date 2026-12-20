@@ -32,13 +32,13 @@ test('notation is an inline mainline and introduces structure only for real sibl
   ]);
 
   assert.doesNotMatch(controller, /style\s*=/i);
-  const source = functionSource(controller, 'moveMarkup', 'movesPanel');
+  const source = functionSource(controller, 'commentMarkup', 'movesPanel');
   const root = { children: [] };
   const e4 = { id:1, color:'w', number:1, san:'e4', children:[] };
   const e5 = { id:2, color:'b', number:1, san:'e5', children:[] };
   const nf3 = { id:3, color:'w', number:2, san:'Nf3', children:[] };
   root.children = [e4]; e4.children = [e5]; e5.children = [nf3];
-  const render = new Function('safe', 'cursor', `${source}; return renderMoves;`)(String, nf3);
+  const render = new Function('safe', 'cursor','window','privacy', `${source}; return renderMoves;`)(String,nf3,{pgnHints:{text:String}},{text:String});
   const mainline = render(root);
   assert.doesNotMatch(mainline, /class="variations"/);
   assert.match(mainline, />1\.<\/span>e4/);
@@ -57,6 +57,8 @@ test('notation is an inline mainline and introduces structure only for real sibl
   assert.match(render(root).replace(/<[^>]*>/g,''), /^1\.e4\(1\.d4\)1\.\.\.e5\(1\.\.\.c5\)2\.Nf3$/);
   assert.match(style, /\.variations\{display:block;/);
   assert.match(style, /\.variation\{display:block\}/);
+  e5.note=JSON.stringify({after:'Open game'});
+  assert.match(render(root),/e5<\/button> <span class="pgn-note">Open game<\/span>/);
 });
 
 test('controller uses the narrow native study bridge without credentials or direct network', async () => {
@@ -495,7 +497,7 @@ test('analysis activation and Android Back preserve the retained offline board l
   assert.match(controller, /setAnalysisActive = function \(active\)/);
   assert.match(controller, /if \(!analysisActive\) \{ resetTransport\(\);/);
   assert.match(controller, /handleAndroidBack = function/);
-  assert.match(controller, /if \(panelView\) \{ closePanelView\(\); return true; \}/);
+  assert.match(controller,/if \(panelView\)[^}]*else closePanelView\(\);/);
   assert.doesNotMatch(controller.slice(controller.lastIndexOf('loadUiSettings()')), /scheduleAnalysis\(\)/);
 });
 
@@ -517,7 +519,7 @@ test('stored completed games extend study requests only by trusted game id', asy
 
 test('account changes and missing stored games safely detach archived context', async () => {
   const controller = await readFile(controllerUrl, 'utf8');
-  assert.match(controller, /onAccountChanged = function \(\) \{ if \(studyContext\.gameId \|\| gameLoading\) resetStudy\(\); \}/);
+  assert.match(controller,/onAccountChanged = function.*library\.clear\(\);if \(studyContext\.gameId \|\| gameLoading\) resetStudy\(\);/);
   assert.match(controller, /studyContext\.gameId && Number\(payload\.code \|\| data\.code\) === 404/);
 });
 

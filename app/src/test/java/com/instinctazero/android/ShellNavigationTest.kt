@@ -45,6 +45,20 @@ class ShellNavigationTest {
     }
 
     @Test
+    fun managedBooksReturnToTheBoardThenTheGamesThatOpenedIt() {
+        val nav=ShellNavigation()
+        nav.showGames()
+        nav.showAnalysis()
+        nav.showRepertoires()
+        assertEquals(ShellBackAction.RENDER_NATIVE,nav.onBack())
+        assertEquals(ShellScreen.ANALYSIS,nav.screen)
+        nav.pop()
+        assertEquals(ShellScreen.GAMES,nav.screen)
+        nav.onBack()
+        assertEquals(ShellScreen.HOME,nav.screen)
+    }
+
+    @Test
     fun pairingCodeAcceptsOnlyTheEightTouchKeypadCharacters() {
         val code = PairingCodeBuffer()
         "abcd2345".forEach(code::append)

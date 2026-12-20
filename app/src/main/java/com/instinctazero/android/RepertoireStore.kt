@@ -304,14 +304,14 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
         }
     }
     @Synchronized fun routes(request:JSONObject,signal:CancellationSignal?):JSONObject {
-        val ids=request.getJSONArray("selected");require(ids.length()<=16)
+        val ids=request.getJSONArray("selected");require(ids.length()<=128)
         val fen=position(request.getString("fen"))
         val result=JSONArray()
         source().use { db ->
             for(i in 0 until ids.length()){
                 signal?.throwIfCanceled()
                 val rep=ids.getString(i)
-                val moves=positionBook(db,rep,signal).routes(fen,identity(db,rep).second)
+                val moves=positionBook(db,rep,signal).routes(fen,identity(db,rep).second,request.optString("last"),request.optString("previous"))
                 for(j in 0 until moves.length())result.put(moves.getJSONObject(j))
             }
         }
@@ -319,7 +319,7 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
     }
     @Synchronized fun markers(request: JSONObject,cancellation: CancellationSignal?=null): JSONObject {
         checkCaches()
-        val fen=position(request.getString("fen"));val selected=request.getJSONArray("selected");require(selected.length()<=16)
+        val fen=position(request.getString("fen"));val selected=request.getJSONArray("selected");require(selected.length()<=128)
         val results=JSONArray()
         withLazySource { database ->
             for(i in 0 until selected.length()) {
@@ -345,7 +345,7 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
         val moves = checkedMoves(request); val fen = position(request.getString("fen"))
         val history = positionHistory(request,moves)
         val selected = request.getJSONArray("selected")
-        require(selected.length() <= 16)
+        require(selected.length()<=128)
         val results = JSONArray()
         if (!file.isFile && !unified.exists && localLibrary().length()==0) return JSONObject().put("results", results)
         withLazySource { database ->

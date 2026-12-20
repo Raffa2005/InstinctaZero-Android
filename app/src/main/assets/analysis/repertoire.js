@@ -61,7 +61,7 @@
       const serial=generation;
       routeTimer=setTimeout(()=>{
         if(serial!==generation || !api.repertoireVisible?.() || editing)return;
-        routeRequest=request({action:'routes',fen:api.context().fen,selected:visible().map(rep=>rep.id)},data=>{
+        routeRequest=request({action:'routes',fen:api.context().fen,last:api.context().history.at(-1),previous:api.context().history.at(-2),selected:visible().map(rep=>rep.id)},data=>{
           if(serial!==generation || !data.routes?.length || suspended)return;
           routes=[...new Map(data.routes.map(m=>[m.uci,m])).values()];
           api.render();
@@ -155,7 +155,7 @@
     }
     const button = (action, text, extra = '') => '<button class="rep-button" data-rep-action="' + action + '" ' + extra + '>' + text + '</button>';
     function badge(move) {
-      return (move.transposition?'<span class="rep-route" aria-label="Transposition">⇄</span>':'')+classification(move);
+      return (move.transposition?'<span class="rep-route" aria-label="Transposition"></span>':'')+classification(move);
     }
     function classification(move) {
       if(move.recommendation==='main' || move.recommendation==='unassigned' || move.recommendation==='reply')return '';
@@ -262,7 +262,10 @@
       content += '<button class="touch-switch' + (markerEnabled() ? ' on' : '') + '" data-rep-action="marker" role="switch" aria-checked="' + markerEnabled() + '"><span>Book marker on board</span><i aria-hidden="true"></i></button>';
       if (lastChange) content += '<button class="rep-undo-setting" data-rep-action="undo" data-rep-undo-token="' + escape(lastChange.token) + '" aria-label="Undo last repertoire change"' + (editing ? ' disabled' : '') + '><span class="fa" aria-hidden="true">&#xf0e2;</span><span>Undo last repertoire change<small>' + escape(lastChange.label + ' · ' + lastChange.name) + '</small></span></button>';
       if (installed) {
-        content += selection();
+        const count=selected().length;
+        content += '<div class="rep-bulk"><span>'+count+' / '+catalog.length+'</span>'+
+          button('all','Select all',count===catalog.length?'disabled':'')+
+          button('none','Clear all',count?'':'disabled')+'</div>'+selection();
         const deleted=visible().flatMap(rep=>(rep.deleted_moves || []).map(move=>({rep,move})));
         if(deleted.length)content+='<div class="rep-section-label">Deleted moves here</div>'+deleted.map(({rep,move})=>button('restore-move','↶ Restore '+escape(move.san)+' · '+escape(rep.name),'data-rep-id="'+escape(rep.id)+'" data-rep-uci="'+escape(move.uci)+'"')).join('');
         const commentable = visible().filter(rep => rep.known || rep.theory);
@@ -294,7 +297,7 @@
         if (expanded === row.uci) content += '<div class="rep-comments">' + commentsHtml(row.comments) + commentActions(row.entries) + '</div>';
         if (expanded === 'edit:' + row.uci) content += '<div class="rep-edit-sources">' + row.entries.map(({rep,move}) => '<button class="rep-button" data-rep-source="' + escape(rep.id + ':' + move.uci) + '">' + escape(rep.name) + ' ' + badge(move) + '</button>').join('') + '</div>';
       }
-      if(routes.length)content+='<div class="rep-routes">'+routes.map(m=>'<button data-rep-play="'+escape(m.uci)+'" aria-label="Possible transposition after '+escape(m.san)+' '+escape(m.reply)+'">⇢ '+escape(m.san)+' · '+escape(m.reply)+' ⇄</button>').join('')+'</div>';
+      if(routes.length)content+='<div class="rep-routes">'+routes.map(m=>'<button data-rep-play="'+escape(m.uci)+'" aria-label="Possible transposition after '+escape(m.san)+' '+escape(m.reply)+'"><span class="rep-route"></span> '+escape(m.san)+' · '+escape(m.reply)+'</button>').join('')+'</div>';
       const extendable = visible().filter(rep => rep.can_add);
       const automatic = extensionTarget(extendable);
       if (extendable.length) content += '<div class="rep-extend">' + button('quick-add',(automatic ? automatic.add_count === 1 : extendable.every(rep => rep.add_count === 1)) ? '+ Add move to repertoire' : '+ Add line to repertoire',editing ? 'disabled' : '') + (automatic ? '<small class="rep-add-target">' + escape(automatic.name) + '</small>' : '') + (expanded === 'add' ? '<div class="rep-edit-sources">' + extendable.map(rep => button('add',escape(rep.name),'data-rep-id="' + escape(rep.id) + '"' + (editing ? ' disabled' : ''))).join('') + '</div>' : '') + '</div>';
@@ -330,7 +333,7 @@
       if (input) input.oninput = () => { if(commentEditor) commentEditor.text=input.value; };
       panel.querySelectorAll('[data-rep-select]').forEach(el => el.onclick = () => {
         const ids = selected(), id = el.dataset.repSelect;
-        if (!ids.includes(id) && ids.length >= 16) { error = 'Compare up to 16 repertoires at a time.'; api.render(); return; }
+        if (!ids.includes(id) && ids.length >= 128) { error = 'Compare up to 128 repertoires at a time.'; api.render(); return; }
         settings[contextKey()] = ids.includes(id) ? ids.filter(x => x !== id) : [...ids,id];
         settings._selected = [...settings[contextKey()]]; settings._focus = ''; save(); refresh();
       });
@@ -350,6 +353,10 @@
       panel.querySelectorAll('[data-rep-source]').forEach(el => el.onclick = () => { const [id,uci] = el.dataset.repSource.split(':'); const rep = results.find(r => r.id === id); if (rep) editMove(rep,rep.moves.find(move => move.uci === uci)); });
       panel.querySelectorAll('[data-rep-action]').forEach(el => el.onclick = () => {
         const action = el.dataset.repAction;
+        if(action==='all'||action==='none'){
+          settings[contextKey()]=action==='all'?catalog.map(book=>book.id).slice(0,128):[];
+          settings._selected=[...settings[contextKey()]];settings._focus='';save();refresh();return;
+        }
         if(action==='delete-move'){adjusting.confirmDelete=true;api.render();return;}
         if(action==='confirm-delete'){saveEdit(adjusting.rep.id,'delete',[...api.context().history,adjusting.move.uci]);return;}
         if(action==='restore-move'){saveEdit(el.dataset.repId,'restore_move',[...api.context().history,el.dataset.repUci]);return;}
@@ -400,7 +407,15 @@
       beginGame:() => { suspended = true; stopLookup(); results = []; error = ''; expanded = ''; adjusting = commentEditor = null; addedMessage = ''; addedTo = ''; updateMarker(); },
       hasEditorFocus:() => !!commentEditor && !!document.activeElement?.matches?.('[data-rep-comment-input]'),
       beginSettings:() => { adjusting = null; commentEditor = null; help = false; },
-      openLibrary:id => { api.tab(); if(id) loadCatalog(false,id); }, isLibrary:() => false, back:() => false};
+      openLibrary:id => { api.tab(); if(id) loadCatalog(false,id); }, isLibrary:() => false, back:() => {
+        if(commentEditor)commentEditor=null;
+        else if(adjusting?.confirmDelete)adjusting.confirmDelete=false;
+        else if(adjusting)adjusting=null;
+        else if(help)help=false;
+        else if(expanded)expanded='';
+        else return false;
+        api.render();return true;
+      }};
   };
   window.repertoireBookIcon = icon;
 }());

@@ -12,6 +12,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.InstinctaZero"
         android:usesCleartextTraffic="false">
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.pgn"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/shared_pgn" />
+        </provider>
         <activity
             android:name=".MainActivity"
             android:exported="true"

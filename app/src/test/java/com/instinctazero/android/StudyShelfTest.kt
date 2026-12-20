@@ -12,6 +12,24 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[35])
 class StudyShelfTest {
+    @Test fun hintsRejectImmediateTakebacksButKeepAnIndependentRoute() {
+        val ctx=RuntimeEnvironment.getApplication()
+        val books=RepertoireStore(ctx)
+        val shelf=StudyShelf(StudyDatabase(ctx.filesDir,ctx.getSharedPreferences("hints",Context.MODE_PRIVATE)),books)
+        val file=shelf.importFile("Routes.pgn","1.d4 d5 2.c4 e6 3.Nf3 Nf6 *".reader()).getString("file")
+        val id=shelf.run(JSONObject().put("action","link").put("file",file).put("side","black")).getString("rep")
+        val at=listOf("d2d4","d7d5","g1f3","g8f6").fold(RepertoireStore.START_POSITION) { fen,u->
+            RepertoireLegalMoves.from(fen).first { it.uci==u }.fen
+        }
+        val q=JSONObject().put("fen",at).put("selected",org.json.JSONArray().put(id))
+        fun suggestions()=books.routes(q,null).getJSONArray("routes").toString()
+        assertTrue(suggestions().contains("f3g1"))
+        q.put("last","g8f6")
+        assertFalse(suggestions().contains("f3g1"))
+        q.put("previous","g1f3")
+        assertTrue(suggestions().contains("c2c4"))
+    }
+
     @Test fun chapterRoundTripSearchAndLink() {
         val ctx=RuntimeEnvironment.getApplication()
         val studies=StudyDatabase(ctx.filesDir,ctx.getSharedPreferences("shelf",Context.MODE_PRIVATE))
@@ -19,6 +37,8 @@ class StudyShelfTest {
         val shelf=StudyShelf(studies,books)
         val file=shelf.importFile("Examples.pgn","""
           [Event "One"]
+          [White "Opponent"]
+          [Black "Player"]
           [Result "*"]
 
           1.e4 c5 { [Gc8-b7] } (1...e5 2.Nf3 (2.d4)) 2.Nf3 $1 *
@@ -30,6 +50,7 @@ class StudyShelfTest {
         fun run(action:String)=JSONObject().put("action",action).put("file",file)
         assertEquals(2,shelf.run(run("list")).getJSONArray("rows").length())
         val board=shelf.run(run("open").put("n",1))
+        assertEquals("One",board.getString("title"))
         assertEquals(6,board.getJSONArray("nodes").length())
         val end=board.getJSONArray("nodes").let { nodes ->
             (0 until nodes.length()).map(nodes::getJSONObject).first { it.getString("p")=="2" }.getString("fen")

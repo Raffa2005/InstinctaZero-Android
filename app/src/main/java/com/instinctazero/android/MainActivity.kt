@@ -327,20 +327,25 @@ class MainActivity : ComponentActivity() {
         nativeBridge.refreshSession()
     }
 
-    private var backToGames = false
     private var listIndex = 0
     private var listTop = 0
     private var gameList: ListView? = null
     internal fun leaveBoard() {
-        if (!backToGames) { showHomeScreen(); return }
-        backToGames=false
-        navigation.showGames()
+        if(navigation.screen!=ShellScreen.ANALYSIS)return
+        navigation.pop()
         setAnalysisActive(false)
-        nativeBridge.cancelAll("returned to games")
+        nativeBridge.cancelAll("left board")
         archiveMessage=null
-        renderNativeScreen()
-        gameList?.setSelectionFromTop(listIndex,listTop)
         nativeLayer.visibility=View.VISIBLE
+        renderNativeScreen()
+        if(navigation.screen==ShellScreen.GAMES)gameList?.setSelectionFromTop(listIndex,listTop)
+    }
+
+    private fun resumeBelowNative() {
+        if(navigation.screen!=ShellScreen.ANALYSIS){renderNativeScreen();return}
+        nativeLayer.visibility=View.GONE
+        webView.evaluateJavascript("window.InstinctaZero?.resumeShelf?.();void 0;",null)
+        setAnalysisActive(true)
     }
 
     private var libraryRoute:String?=null
@@ -373,7 +378,9 @@ class MainActivity : ComponentActivity() {
         openingFile=incoming.data
         showLibrary("incoming")
     }
+    private var directBookForm=false
     internal fun newBook(){
+        directBookForm=true
         repertoireLibrary.apply { editing=true;name="";id="";side="white";error="";revealPrivateText=false;backupsOpen=false }
         showRepertoireLibrary()
     }
@@ -406,11 +413,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showAnalysisScreen() {
-        backToGames=navigation.screen==ShellScreen.GAMES
-        if(backToGames){
+        if(navigation.screen==ShellScreen.GAMES){
             listIndex=gameList?.firstVisiblePosition ?: 0
             listTop=gameList?.getChildAt(0)?.top ?: 0
-        } else releaseExtraArchiveRows()
+        }
         cancelPairingIfActive("left profile")
         navigation.showAnalysis()
         archiveLoading = false
@@ -445,7 +451,7 @@ class MainActivity : ComponentActivity() {
     }
     internal fun showRepertoireLibrary() {
         cancelPairingIfActive("opened repertoires")
-        releaseExtraArchiveRows(); navigation.showRepertoires(); setAnalysisActive(false)
+        navigation.showRepertoires(); setAnalysisActive(false)
         nativeBridge.cancelAll("opened repertoires"); nativeLayer.visibility=View.VISIBLE
         renderNativeScreen()
         nativeBridge.manageRepertoires(JSONObject().put("action","catalog")) { data ->
@@ -455,6 +461,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     internal fun showRepertoireBackups() {
+        directBookForm=true
         repertoireLibrary.backupsOpen=true;repertoireLibrary.restoreVersion=""
         showRepertoireLibrary();nativeBridge.repertoireBackupAction("list","")
     }
@@ -522,6 +529,7 @@ class MainActivity : ComponentActivity() {
     }
 
     internal fun onArchivedGame(payload: JSONObject?, error: String?) {
+        if(navigation.screen!=ShellScreen.GAMES)return
         archiveMessage = error
         if (payload != null) {
             if(payload.has("savedBoard")){
@@ -567,6 +575,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleShellBack() {
+        if(navigation.screen==ShellScreen.REPERTOIRES && directBookForm && !repertoireLibrary.busy &&
+            repertoireLibrary.restoreVersion.isEmpty()) {
+            directBookForm=false
+            repertoireLibrary.editing=false
+            repertoireLibrary.backupsOpen=false
+            navigation.pop()
+            resumeBelowNative()
+            return
+        }
         if(navigation.screen==ShellScreen.REPERTOIRES && repertoireLibrary.backupsOpen) {
             if(repertoireLibrary.restoreVersion.isNotEmpty())repertoireLibrary.restoreVersion="" else repertoireLibrary.backupsOpen=false
             renderNativeScreen();return
@@ -582,12 +599,12 @@ class MainActivity : ComponentActivity() {
                     pairingCode.finishPair()
                     connectionMessage = null
                 }
-                renderNativeScreen()
+                resumeBelowNative()
             }
             ShellBackAction.EXIT -> finish()
             ShellBackAction.REQUEST_ANALYSIS_BACK -> webView.evaluateJavascript(
                 "window.InstinctaZero&&window.InstinctaZero.handleAndroidBack?window.InstinctaZero.handleAndroidBack():false",
-            ) { result -> if (result != "true") leaveBoard() }
+            ) { result -> if (result == "false" || !webPageLoaded) leaveBoard() }
         }
     }
 
@@ -604,12 +621,19 @@ class MainActivity : ComponentActivity() {
         when (navigation.screen) {
             ShellScreen.PROFILE -> page.addView(profileContent(), weighted())
             ShellScreen.GAMES -> page.addView(gamesContent(), weighted())
-            ShellScreen.REPERTOIRES -> page.addView(RepertoireLibraryView.build(this,repertoireLibrary,::renderNativeScreen,{ request ->
+            ShellScreen.REPERTOIRES -> page.addView(RepertoireLibraryView.build(this,repertoireLibrary,{
+                if(directBookForm && !repertoireLibrary.editing && !repertoireLibrary.backupsOpen)handleShellBack()
+                else renderNativeScreen()
+            },{ request ->
                 repertoireLibrary.busy=true; repertoireLibrary.error=""; renderNativeScreen()
                 nativeBridge.manageRepertoires(request.put("action","save_repertoire")) { data ->
                     repertoireLibrary.busy=false
                     if(data.optString("event")=="error") repertoireLibrary.error=data.optString("message")
-                    else { repertoireLibrary.catalog=data; repertoireLibrary.editing=false }
+                    else {
+                        repertoireLibrary.catalog=data
+                        repertoireLibrary.editing=false
+                        if(directBookForm && navigation.screen==ShellScreen.REPERTOIRES)handleShellBack()
+                    }
                     if(navigation.screen==ShellScreen.REPERTOIRES)renderNativeScreen()
                 }
             },::showRepertoires,privacy,nativeBridge::repertoireBackupAction),weighted())
@@ -643,9 +667,7 @@ class MainActivity : ComponentActivity() {
         return ui.header(title, home, navigate = {
             when {
                 home -> { navigation.openDrawer(); renderNativeScreen() }
-                navigation.screen == ShellScreen.REPERTOIRES &&
-                    (repertoireLibrary.editing || repertoireLibrary.backupsOpen) -> handleShellBack()
-                else -> showHomeScreen()
+                else -> handleShellBack()
             }
         }, gamesBoard = if (navigation.screen == ShellScreen.GAMES) ::showAnalysisScreen else null)
     }
@@ -672,7 +694,7 @@ class MainActivity : ComponentActivity() {
         updateHomePosition()
         return ui.home(nativeBridge.isPaired(), connectionSummary(), ::showAnalysisScreen,
             ::openGames, { showLibrary("books") }, {showLibrary()}, ::showProfileScreen,
-            ::showBoardEditor, privacyControl(), preview)
+            ::showBoardEditor, preview)
     }
 
     private fun drawerOverlay() = FrameLayout(this).apply {
@@ -691,7 +713,6 @@ class MainActivity : ComponentActivity() {
                 ui.row("\uf02d", "Repertoire library") { showLibrary("books") },
                 ui.row("\uf279", "Repertoire board") { showRepertoires() }))
             addView(ui.group(ui.row("\uf108", "Account / PC", action = ::showProfileScreen)))
-            addView(privacyControl())
         }
         addView(ui.scroll(content).apply {
             background = ui.round(SHELL_BACKGROUND, 22).apply {
@@ -1522,6 +1543,41 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
     @JavascriptInterface fun libraryRequest(raw:String):String=newRequestId().also { id ->
         val q=JSONObject(raw)
         when(q.getString("action")){
+            "share","copy" -> libraryIO.execute {
+                val dir=java.io.File(activity.cacheDir,"shared-pgn")
+                try {
+                    dir.mkdirs()
+                    dir.listFiles()?.filter { it.lastModified()<System.currentTimeMillis()-86_400_000 }?.forEach { it.delete() }
+                    val file=java.io.File.createTempFile("Analysis-", ".pgn",dir)
+                    file.bufferedWriter().use { shelf.export(q,it) }
+                    val copy=q.getString("action")=="copy"
+                    if(copy && file.length()>200_000){
+                        file.delete()
+                        emit("onLibrary",id,errorPayload("Too large for the clipboard. Use Share PGN."))
+                        return@execute
+                    }
+                    val text=if(copy)file.readText().also { file.delete() } else null
+                    activity.runOnUiThread {
+                        try {
+                            if(text!=null){
+                                val manager=activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                manager.setPrimaryClip(ClipData.newPlainText("PGN",text))
+                            }else{
+                                val label=q.optString("name","Analysis").removeSuffix(".pgn").replace('/','-').take(100)
+                                val uri=androidx.core.content.FileProvider.getUriForFile(activity,activity.packageName+".pgn",file,"$label.pgn")
+                                val send=Intent(Intent.ACTION_SEND).apply {
+                                    type="application/x-chess-pgn"
+                                    putExtra(Intent.EXTRA_STREAM,uri)
+                                    clipData=ClipData.newRawUri("PGN",uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                activity.startActivity(Intent.createChooser(send,"Share PGN"))
+                            }
+                            emit("onLibrary",id,"{}")
+                        } catch(_:Exception){emit("onLibrary",id,errorPayload("Cannot share this PGN."))}
+                    }
+                } catch(_:Exception){emit("onLibrary",id,errorPayload("Could not prepare PGN."))}
+            }
             "import","export" -> activity.runOnUiThread {activity.pickDocument(q.put("request",id))}
             "explorer" -> {
                 val pending=PendingCall()

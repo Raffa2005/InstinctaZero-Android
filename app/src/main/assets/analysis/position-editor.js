@@ -162,7 +162,8 @@
     el.querySelectorAll('[data-pe-tab]').forEach(b=>b.onclick=()=>{page=b.dataset.peTab;notice='';fenError=false;render();resize();});
     el.querySelector('[data-pe-analyse]').onclick=()=>{const result=validate(state);if(result.fen)close(result.fen);else status();};
     new ResizeObserver(resize).observe(board);
-    return {isOpen:()=>opened,close:()=>close(null),open:(currentFen,currentBlack,useCurrent=false)=>{
+    return {isOpen:()=>opened,close:()=>close(null),open:(currentFen,currentBlack,useCurrent=false,picking=false)=>{
+      el.querySelector('[data-pe-analyse]').textContent=picking?'Use position':'Analyse position';
       let draft=null;try{draft=JSON.parse(api.getDraft?.()||'null');}catch(_){}
       try{state=parse(!useCurrent&&draft?.fen?draft.fen:currentFen);}catch(_){state=parse(START);}
       black=!useCurrent&&draft?.fen?!!draft.black:!!currentBlack;tool='move';page='pieces';undo=[];notice='';fenError=false;opened=true;el.hidden=false;
