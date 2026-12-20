@@ -1500,7 +1500,7 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
                     "catalog" -> repertoireStore.catalog().put("muted",trainer.muted())
                     "training_initialize" -> {initializeReviews(id,request);return@execute}
                     "training_close" -> {trainingCall.getAndSet(null)?.cancel();trainer.handle(request)}
-                    "training_mute","training_refresh","training_catalog","training_options","training_start","training_stats","training_next","training_grade","training_stop" -> trainer.handle(request)
+                    "training_mute","training_refresh","training_catalog","training_options","training_start","training_stats","training_activity","training_next","training_grade","training_stop" -> trainer.handle(request)
                     "edit" -> { repertoireStore.edit(request); repertoireBackups.edited();JSONObject().put("saved", true).put("undo", repertoireStore.undoInfo() ?: JSONObject.NULL) }
                     "undo" -> { repertoireStore.undo(request.getString("token")); repertoireBackups.edited();JSONObject().put("saved", true).put("undo", JSONObject.NULL) }
                     "routes" -> repertoireStore.routes(request,read)

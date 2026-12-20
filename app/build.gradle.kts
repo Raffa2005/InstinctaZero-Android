@@ -11,8 +11,8 @@ android {
         applicationId = "com.instinctazero.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 78
-        versionName = "0.10.12"
+        versionCode = 79
+        versionName = "0.10.13"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

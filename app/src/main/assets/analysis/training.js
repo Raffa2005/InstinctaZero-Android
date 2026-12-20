@@ -37,6 +37,7 @@ window.createOpeningTrainer=function(api){
     send('catalog',{},data=>{
       books=data.repertoires.filter(b=>!api.archived().includes(b.id));
       options=data.options || {};
+      setToday(data.today);
       delete options.refutations;delete options.alternatives;
       const valid=ids=>(ids || []).filter(id=>books.some(b=>b.id===id));
       options.groups=(options.groups || []).map(valid).filter(g=>g.length>1);
@@ -78,6 +79,7 @@ window.createOpeningTrainer=function(api){
       '</div>'+
       (!card?btn('initialize','Initialize from games','class="initialize" '+(draft.ids.length?'':'disabled')):'')+
       '<footer>'+continuationPicker()+
+      btn('replay','Replay from start when backtracking<span></span>','role="switch" aria-checked="'+!!draft.replayBranches+'"')+
       btn('apply',card && changed()?'End session & apply':'Done',draft.ids.length?'':'disabled')+'</footer>';
     picker.hidden=false;app.inert=true;
     picker.querySelector('.training-scroll').scrollTop=topY;
@@ -90,7 +92,54 @@ window.createOpeningTrainer=function(api){
     selection();
   }
   function dismiss(){
+    activityRequest++;picker.classList.remove('activity');
     picker.hidden=true;picker.replaceChildren();app.inert=false;draft=null;
+  }
+  let today,midnight,activityRequest=0,week=0;
+  const number=x=>x.toLocaleString();
+  const total=d=>d.new+d.correct+d.missed+d.drill;
+  function setToday(day){
+    today=day;
+    clearTimeout(midnight);
+    if(!day)return;
+    const tomorrow=new Date();
+    tomorrow.setHours(24,0,0,100);
+    midnight=setTimeout(()=>activity(0,true),Math.max(1000,tomorrow-Date.now()));
+  }
+  function activity(offset,background=false){
+    if(!background){
+      if(busy || saving || failed)return;
+      pause();picker.classList.add('activity');picker.hidden=false;app.inert=true;
+    }
+    const id=++activityRequest;
+    request({action:'training_activity',week:offset},data=>{
+      if(!origin || id!==activityRequest)return;
+      if(!data.days){
+        if(!background){dismiss();message='Daily activity unavailable';paint();}
+        return;
+      }
+      if(!offset){setToday(data.days[0]);paint();}
+      if(background && (!picker.classList.contains('activity') || week))return;
+      week=offset;
+      const days=data.days;
+      const date=d=>new Date(d.date+'T12:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+      const sums={new:0,correct:0,missed:0,drill:0};
+      const row=(d,label)=>'<tr><th scope="row">'+label+'</th><td>'+number(total(d))+'</td>'+
+        Object.keys(sums).map(k=>'<td>'+(d[k]?number(d[k]):'–')+'</td>').join('')+'</tr>';
+      const rows=days.map((d,i)=>{
+        for(const k in sums)sums[k]+=d[k];
+        return row(d,!i && !week?'Today':date(d));
+      }).join('');
+      const recalls=sums.correct+sums.missed;
+      picker.innerHTML='<section role="dialog" aria-modal="true" aria-label="Daily activity">'+
+        '<header><strong>Daily activity</strong>'+btn('back',icon('f00d'),'aria-label="Close"')+'</header>'+
+        '<div class="activity-range">'+btn('earlier',icon('f104'),'aria-label="Previous week"')+
+        '<b>'+date(days.at(-1))+' – '+date(days[0])+' '+days[0].date.slice(0,4)+'</b>'+
+        btn('later',icon('f105'),'aria-label="Next week" '+(!week?'disabled':''))+'</div>'+
+        '<table><thead><tr><th>Day</th><th>Moves</th><th>New</th><th>Right</th><th>Missed</th><th>Drill</th></tr></thead>'+
+        '<tbody>'+rows+'</tbody><tfoot>'+row(sums,'Total')+'</tfoot></table>'+
+        '<p>All repertoires'+(recalls?' · '+Math.round(100*sums.correct/recalls)+'% recall':'')+'</p></section>';
+    });
   }
   let stats=null,stamp=0,timer,scoped=false,importing=false;
   function refreshStats(){
@@ -111,12 +160,13 @@ window.createOpeningTrainer=function(api){
   let lastDashboard,shownNode;
   function dashboard(){
     const n=stats?.positions || 0;
-    const number=x=>x.toLocaleString();
     const label=card?(scoped?'Branch':'All positions'):scoped?'This branch':'All positions';
     const mode=card?'':'<div class="practice-mode">'+btn('spaced','Review','aria-pressed="'+!drill+'"')+btn('drill','Drill','aria-pressed="'+drill+'"')+'</div>';
+    const daily=today?btn('activity','Today<span>'+number(total(today))+'<span class="unit">'+(total(today)===1?' move':' moves')+
+      '</span> · '+number(today.new)+' new</span>'+icon('f105'),'aria-haspopup="dialog"'):'';
     const output=stats?'<section class="progress-stats"><header><b>'+label+' · '+number(n)+'</b>'+mode+'</header>'+
       '<svg class="progress-track" aria-hidden="true"><rect width="100%" height="100%"/><rect class="learning" width="'+100*(stats.known+stats.learning)/(n||1)+'%" height="100%"/><rect class="known" width="'+100*stats.known/(n||1)+'%" height="100%"/></svg>'+
-      '<div class="progress-grid">'+['known','learning','new','due'].map(k=>'<div class="'+k+'"><b>'+number(stats[k])+'</b><span>'+k+'</span></div>').join('')+'</div></section>':mode;
+      '<div class="progress-grid">'+['known','learning','new','due'].map(k=>'<div class="'+k+'"><b>'+number(stats[k])+'</b><span>'+k+'</span></div>').join('')+'</div>'+daily+'</section>':mode;
     const note=summary || (importing?busy:'');
     const comments=studyNote()?api.lessonNotes().notes.map(n=>
       '<p class="lesson-note">'+safe(api.privateText(n.text))+'</p>').join(''):'';
@@ -156,9 +206,10 @@ window.createOpeningTrainer=function(api){
       const text=seen?(drill?'Drilled ':'Reviewed ')+seen+' positions':data.available?'Nothing due':'No matching moves';
       stop();summary=text;paint();return;
     }
+    const replay=!!card && !!options.replayBranches;
     answered.clear();stats=data.stats;card=data;solved=failed=false;message='';
     remaining=[...card.answers];lesson=remaining.find(a=>a.new);revealed=point=answerNode=pauseMove=null;autoPending=false;
-    const steps=api.position(card);
+    const steps=api.position(card,false,replay);
     function follow(){
       if(!steps.length){
         cancelTransition();point=api.current();busy='';if(lesson)api.refresh();api.arrows();paint();return;
@@ -241,11 +292,11 @@ window.createOpeningTrainer=function(api){
     send('next',{token:card.token},next);
   }
   function saveAnswer(uci,correct,done){
-    if(drill){done();return;}
     pendingSave=()=>saveAnswer(uci,correct,done);
     saving=true;failed=false;
     send('grade',{token:card.token,uci,correct},data=>{
       saving=false;pendingSave=null;
+      if(data.today)setToday(data.today);
       stats=data.stats;done();paint();
     });
   }
@@ -315,6 +366,7 @@ window.createOpeningTrainer=function(api){
   }
   function close(home=false,library=false){
     const wasHome=origin.home;
+    setToday(null);
     clearTimeout(timer);cancelTransition();serial++;origin=null;card=branch=point=answerNode=pauseMove=pendingSave=null;dismiss();
     request({action:'training_close'},()=>{});
     app.classList.remove('practising');
@@ -322,7 +374,7 @@ window.createOpeningTrainer=function(api){
   }
   function back(){
     if(!origin)return false;
-    if(draft)dismiss();
+    if(!picker.hidden)dismiss();
     else if(api.tab()!=='progress')api.stats();
     else if(importing)close();
     else if(failed || saving)paint();
@@ -333,6 +385,9 @@ window.createOpeningTrainer=function(api){
   function action(e){
     const button=e.target.closest('[data-train]');if(!button || button.disabled || !origin)return;
     const key=button.dataset.train;
+    if(key==='activity')return activity(0);
+    if(key==='earlier')return activity(week+1);
+    if(key==='later')return activity(week-1);
     if(key==='reload')return catalogue();
     if(key==='library')return close(false,true);
     if(key==='drill' || key==='spaced'){drill=key==='drill';paint();return;}
@@ -342,6 +397,7 @@ window.createOpeningTrainer=function(api){
     if(key==='study' && studyNote())return api.study();
     if(key==='resume')return resume();
     if(key==='next' && (revealed || solved && !autoPending) && !saving && !failed)return continueQuestion();
+    if(key==='replay'){draft.replayBranches=!draft.replayBranches;selection();return;}
     if(key.startsWith('mode-')){draft.continueMode=key.slice(5);selection();return;}
     if(key==='initialize'){
       picker.innerHTML='<div class="seed-confirm"><strong>Initialize from games?</strong><p>Replace reviews in '+draft.ids.length+' selected repertoire'+(draft.ids.length===1?'':'s')+' using your current account’s completed games on the PC. Unplayed moves will be new.</p>'+btn('cancel','Cancel')+btn('confirm','Initialize')+'</div>';

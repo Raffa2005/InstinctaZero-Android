@@ -77,6 +77,40 @@ class RepertoireStoreTest {
             .put("root",root).put("entries",entries).put("fen",pos)
     }
 
+    @Test fun dailyActivityCountsAnswersNotBooksAndSurvivesMidnightDrillsAndReseeding() {
+        updateSource { it.execSQL("UPDATE repertoires SET side='white'") }
+        addLine(listOf("d2d4"))
+        val options=JSONObject().put("ids",JSONArray(listOf("white","black"))).put("replayBranches",true)
+        val start=JSONObject().put("action","training_start").put("options",options)
+        var now=java.time.LocalDate.of(2026,12,21).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()-1
+        fun trainer()=OpeningTrainer(store,context.filesDir){now}
+        val engine=trainer()
+        fun grade(q:JSONObject,move:String,correct:Boolean)=engine.handle(JSONObject().put("action","training_grade")
+            .put("token",q.getString("token")).put("uci",move).put("correct",correct)).getJSONObject("today")
+        val first=engine.handle(start)
+        assertEquals(2,first.getJSONArray("reps").length())
+        repeat(2){assertEquals(1,grade(first,"e2e4",true).getInt("new"))}
+        assertEquals(2,grade(first,"d2d4",true).getInt("new"))
+        now+=2
+        val drill=engine.handle(start.put("drill",true))
+        val practiced=grade(drill,"e2e4",true)
+        assertEquals(1,practiced.getInt("drill"));assertEquals(0,practiced.getInt("new"))
+        assertFalse(engine.handle(start.put("drill",false)).getString("fen")==fen(emptyList()))
+        now+=601000
+        val review=engine.handle(start)
+        grade(review,"e2e4",false)
+        val scored=grade(review,"d2d4",true)
+        assertEquals(1,scored.getInt("correct"));assertEquals(1,scored.getInt("missed"))
+        val seed=engine.prepareSeed(start)
+        engine.initialize(seed,JSONObject().put("games",1).put("played",JSONObject()
+            .put(RepertoirePositionBook.edgeKey(root,"e2e4"),JSONArray(listOf(now)))))
+        val reopened=trainer()
+        val days=reopened.handle(JSONObject().put("action","training_activity")).getJSONArray("days")
+        assertEquals(scored.toString(),days.getJSONObject(0).toString())
+        assertEquals(2,days.getJSONObject(1).getInt("new"))
+        assertTrue(reopened.handle(JSONObject().put("action","training_catalog")).getJSONObject("options").getBoolean("replayBranches"))
+    }
+
     @Test fun sicilianForkChoosesEitherMoveAndReplansInPlace(){
         val path="e2e4 c7c5 g1f3 e7e6 b2b3 a7a6 c2c4"
         fun choose(move:String)=store.edit(route("$path $move").put("fen",route(path).getString("fen")).put("kind","main"))

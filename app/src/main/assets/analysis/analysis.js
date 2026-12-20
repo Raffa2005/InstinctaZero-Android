@@ -1505,7 +1505,7 @@
     caption(text){
       if(tab!=='engine'){sfScore.hidden=true;title.hidden=false;title.textContent=text;}
     },
-    position(card,instant=false){
+    position(card,instant=false,replayBranches=false){
       const black=card.fen.split(' ')[1]==='b';
       let tree;
       try{tree=positionTree(card.root,card.moves,black);}catch(_){}
@@ -1514,12 +1514,13 @@
       let common=0;
       if(root.fen.split(' ').slice(0,4).join(' ')===card.root)
         while(common<prior.length && prior[common]===card.moves[common])common++;
-      // Resume at the shared prefix. Build the route only once, then step
-      // through it without issuing analyses or saving intermediate positions.
+      // Replay only when rewinding a shared line, never for a normal
+      // continuation, returning to an answer or starting a branch drill.
+      const replay=replayBranches && common>0 && common<prior.length;
       const steps=[];
       if(!instant && !window.matchMedia('(prefers-reduced-motion: reduce)').matches){
-        for(let i=card.moves.length-1;i>=common && tree.cursor.parent;i--){
-          steps.unshift({node:tree.cursor,delay:card.pace[i]});
+        for(let i=card.moves.length-1;i>=(replay?0:common) && tree.cursor.parent;i--){
+          steps.unshift({node:tree.cursor,delay:replay?Math.min(85,card.pace[i]):card.pace[i]});
           tree.cursor=tree.cursor.parent;
         }
         tree.fen=tree.cursor.fen;

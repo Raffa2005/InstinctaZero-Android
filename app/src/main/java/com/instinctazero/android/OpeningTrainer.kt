@@ -2,6 +2,9 @@ package com.instinctazero.android
 
 import android.database.sqlite.SQLiteDatabase
 import java.io.File
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -13,9 +16,48 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
     private fun database()=SQLiteDatabase.openOrCreateDatabase(file,null).apply {
         execSQL("CREATE TABLE IF NOT EXISTS schedule(card TEXT PRIMARY KEY, last INTEGER, stability REAL, difficulty REAL, due INTEGER)")
         execSQL("CREATE TABLE IF NOT EXISTS attempts(token TEXT PRIMARY KEY, card TEXT, at INTEGER, correct INTEGER, path TEXT, source TEXT)")
+        execSQL("CREATE INDEX IF NOT EXISTS attempts_at ON attempts(at)")
         execSQL("CREATE TABLE IF NOT EXISTS exposure(fen TEXT PRIMARY KEY, games INTEGER NOT NULL)")
         execSQL("CREATE TABLE IF NOT EXISTS muted(card TEXT PRIMARY KEY)")
         execSQL("CREATE TABLE IF NOT EXISTS options(id INTEGER PRIMARY KEY, value TEXT)")
+    }
+    private class Day(val date:LocalDate) {
+        private var fresh=0
+        private var correct=0
+        private var missed=0
+        private var drills=0
+        fun count(source:String,right:Boolean) {
+            when {
+                source=="drill" -> drills++
+                source=="introduction" -> fresh++
+                right -> correct++
+                else -> missed++
+            }
+        }
+        fun json()=JSONObject().put("date",date.toString()).put("new",fresh)
+            .put("correct",correct).put("missed",missed).put("drill",drills)
+    }
+    private var today:Day?=null
+    private var activityZone=ZoneId.systemDefault()
+    // A single answer can credit multiple repertoire cards. Group on the
+    // question token and position + move, keeping separate alternatives.
+    private fun activity(db:SQLiteDatabase,now:Long,week:Int?=null):List<Day> {
+        val zone=ZoneId.systemDefault()
+        val date=Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        if(week==null && zone==activityZone)today?.takeIf { it.date==date }?.let { return listOf(it) }
+        val end=date.minusWeeks((week ?: 0).toLong())
+        val days=List(if(week==null)1 else 7){Day(end.minusDays(it.toLong()))}
+        fun start(day:LocalDate)=day.atStartOfDay(zone).toInstant().toEpochMilli().toString()
+        db.rawQuery("""SELECT min(at),source,correct FROM attempts WHERE at>=? AND at<?
+            GROUP BY substr(token,1,instr(token||'|','|')-1),substr(card,instr(card,'|')+1)""",
+            arrayOf(start(days.last().date),start(end.plusDays(1)))).use { rows ->
+            while(rows.moveToNext()){
+                val day=Instant.ofEpochMilli(rows.getLong(0)).atZone(zone).toLocalDate()
+                days[(end.toEpochDay()-day.toEpochDay()).toInt()].count(rows.getString(1),rows.getInt(2)==1)
+            }
+        }
+        if(end==date){today=days.first();activityZone=zone}
+        return days
     }
     private class Step(val parent:Step?,val fen:String,val uci:String,val san:String,val optional:Boolean) {
         val depth:Int=(parent?.depth ?: -1)+1
@@ -64,9 +106,16 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
     fun handle(q:JSONObject):JSONObject {
         return when(q.getString("action")) {
             "training_mute" -> mute(q)
-            "training_catalog" -> store.catalog().put("options",database().use { db ->
-                db.rawQuery("SELECT value FROM options WHERE id=1",null).use { if(it.moveToFirst())JSONObject(it.getString(0)) else JSONObject() }
-            })
+            "training_catalog" -> store.catalog().also { catalog -> database().use { db ->
+                catalog.put("options",db.rawQuery("SELECT value FROM options WHERE id=1",null).use {
+                    if(it.moveToFirst())JSONObject(it.getString(0)) else JSONObject()
+                }).put("today",activity(db,clock()).first().json())
+            } }
+            "training_activity" -> database().use { db ->
+                val week=q.optInt("week").also { require(it in 0..5200) }
+                val days=activity(db,clock(),week)
+                JSONObject().put("days",JSONArray(days.map { it.json() }))
+            }
             "training_options" -> {
                 val value=q.getJSONObject("options").toString()
                 require(value.length<=32768)
@@ -537,8 +586,9 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
                         insert.bindString(1,fen);insert.bindLong(2,(counts[fen] ?: 0).toLong());insert.executeInsert()
                     }
                 }
-                if(records.isNotEmpty())for(table in listOf("schedule","attempts"))db.execSQL(
-                    "DELETE FROM $table WHERE substr(card,1,instr(card,'|')-1) IN (${seed.selected.joinToString(","){"?"}})",
+                // Re-seeding replaces the schedule, not the record of work done.
+                if(records.isNotEmpty())db.execSQL(
+                    "DELETE FROM schedule WHERE substr(card,1,instr(card,'|')-1) IN (${seed.selected.joinToString(","){"?"}})",
                     seed.selected.toTypedArray())
                 db.compileStatement("INSERT INTO schedule VALUES(?,?,?,?,?)").use { insert ->
                     for((key,s) in records) {
@@ -558,7 +608,7 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
     }
 
     private fun grade(q:JSONObject):JSONObject {
-        require(!drill && q.getString("token")==token() && index<queue.size)
+        require(q.getString("token")==token() && index<queue.size)
         val question=queue[index]
         val move=q.getString("uci")
         val matched=question.answers.getValue(move)
@@ -568,17 +618,23 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
         val guided=matched.none { it.key in progress }
         if(guided && !correct)return JSONObject().put("stats",stats.json())
         val now=clock()
+        val source=when { drill -> "drill";guided -> "introduction";else -> "move" }
         val updates=hashMapOf<String,ReviewSchedule>()
-        database().use { db ->
+        var recorded=false
+        val day=database().use { db ->
+            val total=activity(db,now).first()
             db.beginTransaction()
             try {
-                for(card in matched){
+                // Drills record activity only, never touch the review schedule.
+                for(card in if(drill)matched.take(1) else matched){
                     val old=progress[card.key]
                     val path=card.before.path().joinToString(" "){it.uci}
                     val attempt=token()+"|"+card.key
                     db.execSQL("INSERT OR IGNORE INTO attempts VALUES(?,?,?,?,?,?)",
-                        arrayOf<Any?>(attempt,card.key,now,if(guided)null else if(correct)1 else 0,path,if(guided)"introduction" else "move"))
+                        arrayOf<Any?>(attempt,card.key,now,if(guided)null else if(correct)1 else 0,path,source))
                     if(!db.compileStatement("SELECT changes()").use { it.simpleQueryForLong()>0 })continue
+                    recorded=true
+                    if(drill)continue
                     val next=ReviewSchedule.next(old,now,correct).let {
                         if(guided)it.copy(due=now+600_000L) else it
                     }
@@ -588,12 +644,15 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
                 }
                 db.setTransactionSuccessful()
             } finally {db.endTransaction()}
+            if(recorded)total.count(source,correct)
+            total.json()
         }
+        if(drill)return JSONObject().put("stats",stats.json()).put("today",day)
         val fen=question.route.before.fen
         stats.count(fen,-1)
         progress.putAll(updates)
         stats.count(fen,1)
         familiarity[fen]=question.cards.minOf { c->progress[c.key]?.let { (it.due-it.last)/ReviewSchedule.DAY } ?: 0L }
-        return JSONObject().put("due",matched.minOf { progress.getValue(it.key).due }).put("stats",stats.json())
+        return JSONObject().put("today",day).put("due",matched.minOf { progress.getValue(it.key).due }).put("stats",stats.json())
     }
 }
