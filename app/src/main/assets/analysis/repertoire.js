@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const escape = value => String(value == null ? '' : value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const labels = { alternative:'Alternative', analysis:'Informational', refutation:'Refutation', model_game:'Model game' };
+  const labels = { alternative:'Alternative', analysis:'Informational', information:'Informational', refutation:'Mistake', punishment:'Refutation', model_game:'Model game' };
   const icon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v15M3 4c4-1 6 0 9 2 3-2 5-3 9-2v14c-4-1-6 0-9 2-3-2-5-3-9-2Z"/></svg>';
   window.createRepertoirePanel = function (api) {
     const pending = new Map();
@@ -50,7 +50,7 @@
       const facts=ids.map(id=>markerCache.get(id+'\n'+fen)).filter(Boolean);
       const edge=incoming(api.context());
       const kinds=ids.map(id=>arrivals.get(id+'|'+edge) ?? (markerCache.get(id+'\n'+fen)?.theory?'theory':''));
-      const kind=['theory','transposition','info-transposition','refutation','information'].find(k=>kinds.includes(k));
+      const kind=['theory','transposition','punishment','refutation','info-transposition','information'].find(k=>kinds.includes(k));
       const active = facts.filter(rep => rep.theory);
       if(suspended){api.marker?.('',false);return;}
       api.marker?.(markerEnabled() && api.hasMoves() && kind ? kind : '', facts.length===ids.length && active.length>0 && active.every(rep=>rep.end_of_line));
@@ -184,12 +184,13 @@
       if(move.recommendation==='main' || move.recommendation==='unassigned' || move.recommendation==='reply')return '';
       if(move.recommendation==='alternative')return '<span class="rep-badge optional">Alternative</span>';
       const text = move.theory ? move.kind === 'alternative' ? 'Alternative' : move.alternative ? 'Optional line' : '' : labels[move.kind] || 'Informational';
-      return text ? '<span class="rep-badge ' + (move.theory ? 'optional' : 'info') + '">' + escape(text) + '</span>' : '';
+      return text ? '<span class="rep-badge ' + (move.theory ? 'optional' : move.kind==='refutation'?'mistake':move.kind==='punishment'?'punishment':'info') + '">' + escape(text) + '</span>' : '';
     }
     function status(rep) {
       if(arrival(rep)==='info-transposition')return 'Informational · transposes';
       if(arrival(rep)==='transposition')return 'Transposition';
-      if(arrival(rep)==='refutation')return 'Refutation';
+      if(arrival(rep)==='refutation')return 'Mistake';
+      if(arrival(rep)==='punishment')return 'Refutation';
       if(arrival(rep)==='information')return 'Informational';
       if (rep.theory) return rep.alternative ? 'In repertoire · optional line' : 'In repertoire';
       if (rep.deviation) {
@@ -206,7 +207,7 @@
       }).join('');
     }
     function helpHtml() {
-      return '<div class="rep-guide"><h3>Comments as you go</h3><p>The position’s note appears above the continuations. Tap it to read the full comment, or tap a comment bubble beside a move to read ahead without playing it. Distinct source comments are kept, including notes reached through other move orders.</p><h3>Theory and alternatives</h3><p>The book follows the board position, not your move order. Transpositions automatically show all recorded continuations and position comments; your played game stays unchanged. Main repertoire moves have no extra label. Alternatives are valid choices by your repertoire colour. Opponent replies keep regular labels. Purely informational analysis, refutations and model-game tails remain readable but do not count as theory. A move covered elsewhere at the same position is still a book move.</p><h3>Book markers</h3><p>A book marks a covered position in a selected repertoire, including transpositions. A small finish flag means there are no further active book moves from that position, even if informational moves remain. Known positions show their marker immediately; visited positions are cached. Turn markers off here if you prefer a plain board.</p><h3>Separate or combined</h3><p>Choose one or several repertoires. Combined shows each move once; comments and adjustments retain their source. The focused view only filters the move list; board markers check all selected repertoires.</p><h3>Adjust safely</h3><p>Use the sliders beside a move to choose the main recommendation, make another choice optional, delete it, or restore its original label. If imported choices are all alternatives, they are left unranked until you choose a main recommendation. Deleted moves disappear from this repertoire at every transposition. Their dependent data stays recoverable: Undo or Deleted moves in settings restores the route; independent routes stay available. New adjustments apply to that position and move in the chosen repertoire, regardless of move order. A later transposition can rejoin an independently covered position. To extend a line, play a new move or sequence on the board, then tap <b>Add move</b> or <b>Add line</b> below the continuations. The closest covered repertoire is chosen automatically; a tie still asks. The destination is shown before adding. Uncovered moves become ordinary local repertoire moves, including when the source route is informational. Deliberately deleted or excluded moves must be restored first. Create and rename your own repertoires in Home → Repertoire library. Use Write / edit comment beside an adjusted move or in position settings. Comments follow the position through transpositions; Restore source text brings back the unchanged PGN notes. Edits save on this phone immediately and back up privately to your paired PC when reachable. Home → Repertoire library → Backups and restore lists up to 100 versions. A restore first backs up current edits. On a replacement phone, pair the same PC, download its library, then restore a version. Tap <b>Undo</b> after a change, or <b>Undo last repertoire change</b> in settings later—even after restarting. It reverses the whole last edit without moving the analysis board. One step, no redo; changes made before v0.7.3 have no undo record. Source PGNs and archived Lichess games are never rewritten. In the Repertoire tab, the return button also jumps to your nearest earlier repertoire choice or departure position, including transpositions. Other tabs retain notation-only Return to mainline.</p></div>';
+      return '<div class="rep-guide"><h3>Comments as you go</h3><p>The position’s note appears above the continuations. Tap it to read the full comment, or tap a comment bubble beside a move to read ahead without playing it. Distinct source comments are kept, including notes reached through other move orders.</p><h3>Theory and alternatives</h3><p>The book follows the board position, not your move order. Transpositions automatically show all recorded continuations and position comments; your played game stays unchanged. Main repertoire moves have no extra label. Alternatives are valid choices by your repertoire colour. Opponent replies keep regular labels. Informational lines explain ideas without scheduling them. Mark a bad move as a mistake to practise the reply in Refutations. The red book marks the mistake, green its reply, and grey an illustration. Exclude blocks extending that route until restored. A move covered elsewhere at the same position is still a book move.</p><h3>Book markers</h3><p>A book marks a covered position in a selected repertoire, including transpositions. A small finish flag means there are no further active book moves from that position, even if informational moves remain. Known positions show their marker immediately; visited positions are cached. Turn markers off here if you prefer a plain board.</p><h3>Separate or combined</h3><p>Choose one or several repertoires. Combined shows each move once; comments and adjustments retain their source. The focused view only filters the move list; board markers check all selected repertoires.</p><h3>Adjust safely</h3><p>Use the sliders beside a move to choose the main recommendation, make another choice optional, delete it, or restore its original label. If imported choices are all alternatives, they are left unranked until you choose a main recommendation. Deleted moves disappear from this repertoire at every transposition. Their dependent data stays recoverable: Undo or Deleted moves in settings restores the route; independent routes stay available. New adjustments apply to that position and move in the chosen repertoire, regardless of move order. A later transposition can rejoin an independently covered position. To extend a line, play a new move or sequence on the board, then tap <b>Add move</b> or <b>Add line</b> below the continuations. The closest covered repertoire is chosen automatically; a tie still asks. The destination is shown before adding. Uncovered moves become ordinary local repertoire moves, including when the source route is informational. Deliberately deleted or excluded moves must be restored first. Create and rename your own repertoires in Home → Repertoire library. Use Write / edit comment beside an adjusted move or in position settings. Comments follow the position through transpositions; Restore source text brings back the unchanged PGN notes. Edits save on this phone immediately and back up privately to your paired PC when reachable. Home → Repertoire library → Backups and restore lists up to 100 versions. A restore first backs up current edits. On a replacement phone, pair the same PC, download its library, then restore a version. Tap <b>Undo</b> after a change, or <b>Undo last repertoire change</b> in settings later—even after restarting. It reverses the whole last edit without moving the analysis board. One step, no redo; changes made before v0.7.3 have no undo record. Source PGNs and archived Lichess games are never rewritten. In the Repertoire tab, the return button also jumps to your nearest earlier repertoire choice or departure position, including transpositions. Other tabs retain notation-only Return to mainline.</p></div>';
     }
     function commentList(entries) {
       const unique = new Map();
@@ -275,9 +276,13 @@
       return '<div class="rep-adjust-header"><h3>' + escape(move.san) + '<small>' + escape(rep.name) + '</small></h3>' + button('cancel','Done') + '</div><div class="rep-button-stack">' +
         button('move-comment','<span class="fa" aria-hidden="true">&#xf040;</span> &nbsp; Write / edit comment') +
         (move.theory && move.own && move.recommendation!=='main' ? button('main','★ &nbsp; Make main recommendation') : '') +
-        (move.theory && move.own && (rep.moves || []).some(other=>other.uci!==move.uci && other.recommendation==='main') ? button('alternative','☆ &nbsp; Make optional alternative') : '') + button('analysis','⊖ &nbsp; Exclude branch on this phone') +
+        (move.theory && move.own && (rep.moves || []).some(other=>other.uci!==move.uci && other.recommendation==='main') ? button('alternative','☆ &nbsp; Make optional alternative') : '') +
+        (move.personalLabel!=='information'?button('information','ⓘ &nbsp; Informational · view only'):'') +
+        (move.personalLabel!=='refutation'?button('refutation','? &nbsp; Mistake · practise the reply'):'') +
+        (move.personalLabel!=='analysis'?button('analysis','⊖ &nbsp; Exclude branch'):'') +
+        (['information','refutation','analysis','main','alternative'].includes(move.personalLabel)?button('clear_label','↶ &nbsp; Clear personal label'):'') +
         button('delete-move','<span class="fa" aria-hidden="true">&#xf1f8;</span> &nbsp; Delete repertoire move') +
-        (move.edited ? button('reset','↶ &nbsp; Restore original / remove local addition') : '') + '</div><p class="rep-hint">' + escape(move.reason) + '</p>';
+        (move.edited && !['information','refutation','analysis','main','alternative'].includes(move.personalLabel) ? button('reset','↶ &nbsp; Restore original / remove local addition') : '') + '</div><p class="rep-hint">' + escape(move.reason) + '</p>';
     }
     function settingsHtml() {
       let content = notices(false);
@@ -431,7 +436,7 @@
       beginGame:() => { suspended = true; stopLookup(); results = []; error = ''; expanded = ''; adjusting = commentEditor = null; addedMessage = ''; addedTo = ''; updateMarker(); },
       hasEditorFocus:() => !!commentEditor && !!document.activeElement?.matches?.('[data-rep-comment-input]'),
       beginSettings:() => { adjusting = null; commentEditor = null; help = false; },
-      defaults,archived,
+      defaults,archived,selected,request,
       setDefaults:ids=>manage({analysis:ids,_selected:ids,_focus:''}),
       archive:id=>manage({_archived:archived().includes(id)?archived().filter(n=>n!==id):[...archived(),id]}),
       download:()=>new Promise((resolve,reject)=>loadCatalog(true,null,problem=>problem?reject(Error(problem)):resolve())),

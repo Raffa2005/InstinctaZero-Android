@@ -354,7 +354,7 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
                         child=chapter.append(p,u,e.getString("san"),e.getString("fen"))
                     if(child!=null)when(e.optString("kind")){
                         "main" -> {p.children.remove(child);p.children.add(0,child)}
-                        "alternative","analysis" -> child.comment=(child.comment+" ["+e.getString("kind")+"]").trim()
+                        "alternative","analysis","refutation","information" -> child.comment=(child.comment+" ["+e.getString("kind")+"]").trim()
                     }
                 }
                 queue.addAll(p.children)

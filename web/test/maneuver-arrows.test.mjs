@@ -46,7 +46,7 @@ test('maneuvers share the total arrow cap and do not change alternative weightin
   const settings={enabled:true,showArrows:true,arrowMode:'maneuver',arrowCount:8},arrows={querySelector:()=>({outerHTML:''}),innerHTML:''};
   let shapes=[];
   const fish={server:true,pcLines:[{pv:['c2c4'],white_cp:40},{pv:['g1f3'],white_cp:32},{pv:['a2a3'],white_cp:-500}],phoneLines:[{pv:['d2d4'],white_cp:0}]};
-  const drawArrows=new Function('settings','engine','arrows','finiteMetric','chess','arrowLine','fish','let displayedFen,displayedRoots;'+math+helpers+draw+';return renderArrows;')(
+  const drawArrows=new Function('settings','engine','arrows','finiteMetric','chess','arrowLine','fish','let trainingOrigin=null,displayedFen,displayedRoots;'+math+helpers+draw+';return renderArrows;')(
     settings,engine,arrows,v=>v==null?null:Number(v),{fen:()=>'',turn:()=> 'w'},(move,kind,width,shortening)=>{shapes.push({move,kind,width,shortening});return '';},fish);
   const render=()=>{shapes=[];drawArrows(lines);return shapes};
   assert.deepEqual(render().map(s=>s.move),['g1f3','f3h4','h4f5','b1c3','d2d4']);

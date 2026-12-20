@@ -14,15 +14,18 @@ internal class RepertoireProjectionBuilder(private val db:SQLiteDatabase,private
             val joins=" LEFT JOIN nodes p ON p.id=n.parent_id LEFT JOIN uz_entries e ON e.rep=n.repertoire_id AND e.entry_key=n.path_id "+
                 "LEFT JOIN uz_entries g ON g.rep=n.repertoire_id AND g.valid_edge=1 AND g.\"before\"=$before AND g.uci=n.uci "
             val allowed="COALESCE(e.deleted,0)=0 AND COALESCE(e.kind,'')!='analysis' AND COALESCE(g.deleted,0)=0 AND COALESCE(g.kind,'')!='analysis'"
+            val role="CASE WHEN g.kind IN ('information','refutation') THEN g.kind ELSE '' END"
             val optional="COALESCE(e.kind,'')='alternative' OR COALESCE(g.kind,'')='alternative'"
             // Keep each current ancestor outside the indexed child lookup. SQLite may
             // otherwise reverse these loops and rescan the repertoire for every node.
-            return """WITH RECURSIVE ancestry(id,allowed,optional,depth) AS (
-                SELECT n.id,($allowed),($optional),0 FROM nodes n $joins
+            return """WITH RECURSIVE ancestry(id,allowed,optional,depth,role) AS (
+                SELECT n.id,($allowed),($optional),0,$role FROM nodes n $joins
                 WHERE n.repertoire_id=? AND NOT EXISTS(SELECT 1 FROM nodes parent WHERE parent.id=n.parent_id AND parent.repertoire_id=n.repertoire_id AND n.parent_id!=0)
-                UNION ALL SELECT n.id,a.allowed AND ($allowed),a.optional OR ($optional),a.depth+1
+                UNION ALL SELECT n.id,a.allowed AND ($allowed),a.optional OR ($optional),a.depth+1,
+                    CASE WHEN ($role)!='' THEN $role WHEN a.role='refutation' THEN 'punishment'
+                         WHEN a.role!='' THEN 'information' ELSE '' END
                 FROM ancestry a CROSS JOIN nodes n ON n.parent_id=a.id $joins WHERE n.repertoire_id=? AND a.depth<512 AND n.id!=a.id
-                ) INSERT OR IGNORE INTO uz_masks SELECT id,allowed,optional FROM ancestry"""
+                ) INSERT OR IGNORE INTO uz_masks SELECT id,allowed,optional,role FROM ancestry"""
         }
         fun schema(db:SQLiteDatabase) {
             db.execSQL("CREATE TABLE uz_library(rep TEXT PRIMARY KEY,name TEXT,side TEXT,pgn TEXT,local INTEGER,root TEXT)")
@@ -65,8 +68,8 @@ internal class RepertoireProjectionBuilder(private val db:SQLiteDatabase,private
         val columns=RepertoirePositionBook.readColumns(db)
         val before=if("fen_before" in columns)"COALESCE(n.fen_before,'')" else "COALESCE(p.fen,'')"
         val order=if("srs" in columns)"COALESCE(n.srs,0)" else "0"
-        val masked=db.rawQuery("SELECT 1 FROM uz_entries WHERE rep=? AND (deleted=1 OR kind IN ('analysis','alternative')) LIMIT 1",arrayOf(rep)).use { it.moveToFirst() }
-        db.execSQL("CREATE TEMP TABLE IF NOT EXISTS uz_masks(id INTEGER PRIMARY KEY,allowed INTEGER,optional INTEGER)")
+        val masked=db.rawQuery("SELECT 1 FROM uz_entries WHERE rep=? AND (deleted=1 OR kind IN ('analysis','alternative','information','refutation')) LIMIT 1",arrayOf(rep)).use { it.moveToFirst() }
+        db.execSQL("CREATE TEMP TABLE IF NOT EXISTS uz_masks(id INTEGER PRIMARY KEY,allowed INTEGER,optional INTEGER,role TEXT)")
         db.execSQL("DELETE FROM uz_masks")
         if(masked) {
             db.execSQL(ancestrySql(before),arrayOf(rep,rep))
@@ -74,7 +77,9 @@ internal class RepertoireProjectionBuilder(private val db:SQLiteDatabase,private
         val allowed=if(masked)"COALESCE(m.allowed,0)" else "1"
         val optional=if(masked)"n.line_alternative=1 OR COALESCE(m.optional,0)=1" else "n.line_alternative=1"
         db.execSQL("""INSERT INTO uz_occurrences SELECT n.repertoire_id,'s:'||n.id,0,n.id,$order,n.path_id,$before,n.fen,COALESCE(n.uci,''),COALESCE(n.san,''),
-            n.theory=1 AND $allowed,($optional),$allowed,n.kind,COALESCE(n.reason,'')
+            n.theory=1 AND $allowed AND COALESCE(m.role,'')='',($optional),$allowed,
+            COALESCE(NULLIF(m.role,''),CASE WHEN n.kind='refutation' AND p.kind='refutation'
+                THEN CASE WHEN (SELECT kind FROM nodes WHERE id=p.parent_id)='refutation' THEN 'analysis' ELSE 'punishment' END ELSE n.kind END),COALESCE(n.reason,'')
             FROM nodes n LEFT JOIN nodes p ON p.id=n.parent_id LEFT JOIN uz_masks m ON m.id=n.id WHERE n.repertoire_id=?""",arrayOf(rep))
     }
     private data class Added(val key:String,val ordinal:Int,val scope:String,val before:String,val fen:String,val uci:String,val san:String,val kind:String,val deleted:Boolean,val anchored:Boolean,val parent:String)
@@ -118,7 +123,7 @@ internal class RepertoireProjectionBuilder(private val db:SQLiteDatabase,private
         val reachable=mutableMapOf<String,Boolean>();val queue=ArrayDeque<String>()
         fun reach(fen:String,optional:Boolean) { val old=reachable[fen];if(old==null || old && !optional) {reachable[fen]=optional;queue.addLast(fen)} }
         fun sourceFlags(path:String):Flags=db.rawQuery("SELECT MAX(active),MIN(CASE WHEN active=1 THEN optional ELSE 1 END) FROM uz_occurrences WHERE rep=? AND path=? AND origin<2",arrayOf(rep,path)).use { it.moveToFirst();Flags(it.getInt(0)==1,it.getInt(1)==1) }
-        fun override(before:String,uci:String):Pair<Boolean,Boolean> = db.rawQuery("SELECT COALESCE(deleted,0)=1 OR kind='analysis',kind='alternative' FROM uz_entries WHERE rep=? AND valid_edge=1 AND \"before\"=? AND uci=?",arrayOf(rep,before,uci)).use { if(it.moveToFirst())(it.getInt(0)==1) to (it.getInt(1)==1) else false to false }
+        fun override(before:String,uci:String):Pair<Boolean,Boolean> = db.rawQuery("SELECT COALESCE(deleted,0)=1 OR kind IN ('analysis','information','refutation'),kind='alternative' FROM uz_entries WHERE rep=? AND valid_edge=1 AND \"before\"=? AND uci=?",arrayOf(rep,before,uci)).use { if(it.moveToFirst())(it.getInt(0)==1) to (it.getInt(1)==1) else false to false }
         fun legacy(node:Added):Flags {
             var key=node.key;var optional=false;val seen=mutableSetOf<String>()
             repeat(513) {
@@ -144,9 +149,11 @@ internal class RepertoireProjectionBuilder(private val db:SQLiteDatabase,private
                 if(rows.getInt(3)==1 && edges.getValue(fen).any { it.anchored && !it.deleted && it.kind!="analysis" })reach(fen,false)
             } }
         }
+        val classified=setOf("analysis","information","refutation")
+        val mistakes=all.filter { !it.deleted && it.kind=="refutation" }.mapTo(hashSetOf()) { it.fen }
         while(queue.isNotEmpty()) {
             val before=queue.removeFirst()
-            for(node in edges[before].orEmpty())if(!node.deleted && node.kind!="analysis") {
+            for(node in edges[before].orEmpty())if(!node.deleted && node.kind !in classified) {
                 val optional=reachable.getValue(before) || node.kind=="alternative"
                 states[node.key]=Flags(true,optional);reach(node.fen,optional)
             }
@@ -154,7 +161,8 @@ internal class RepertoireProjectionBuilder(private val db:SQLiteDatabase,private
         for(node in all) {
             val before=if(node.scope=="position")node.before else byKey[node.parent]?.fen ?: db.rawQuery("SELECT fen FROM uz_occurrences WHERE rep=? AND path=? ORDER BY ordinal LIMIT 1",arrayOf(rep,node.parent)).use { if(it.moveToFirst())it.getString(0) else "" }
             val flags=states[node.key] ?: Flags(false)
-            val values=arrayOf<Any>(rep,"a:"+node.key,node.ordinal,node.key,RepertoireStore.position(before),RepertoireStore.position(node.fen),node.uci,node.san,if(flags.active)1 else 0,if(flags.optional)1 else 0,node.kind)
+            val values=arrayOf<Any>(rep,"a:"+node.key,node.ordinal,node.key,RepertoireStore.position(before),RepertoireStore.position(node.fen),node.uci,node.san,if(flags.active)1 else 0,if(flags.optional)1 else 0,
+                if(!flags.active && before in mistakes && node.kind !in classified)"punishment" else node.kind)
             if(incremental) {
                 if(previous["a:"+node.key]==values.map {it.toString()})continue
                 db.execSQL("INSERT OR REPLACE INTO uz_occurrences VALUES(?,?,2,?,0,?,?,?,?,?,?,?,1,?,'Added on this phone.')",values)
@@ -174,11 +182,13 @@ internal class RepertoireProjectionBuilder(private val db:SQLiteDatabase,private
         fun edgeBest(column:String)="(SELECT b.$column FROM uz_occurrences b WHERE b.rep=o.rep AND b.before_fen=o.before_fen AND b.uci=o.uci ORDER BY $edgeOrder LIMIT 1)"
         db.execSQL("""INSERT INTO uz_edges SELECT o.rep,o.before_fen,o.uci,${edgeBest("fen")},${edgeBest("san")},MAX(o.active),
             CASE WHEN MAX(o.active)=1 THEN MIN(CASE WHEN o.active=1 THEN o.optional ELSE 1 END) ELSE 0 END,
-            CASE WHEN MAX(o.active)=1 THEN 'repertoire' WHEN ${edgeBest("kind")} IN ('repertoire','alternative') THEN 'analysis' ELSE ${edgeBest("kind")} END,
-            CASE WHEN e.kind='analysis' THEN 'Excluded on this phone. The original remains unchanged.' ELSE ${edgeBest("reason")} END,
+            CASE WHEN MAX(o.active)=1 THEN 'repertoire' WHEN e.kind IN ('information','refutation') THEN e.kind WHEN ${edgeBest("kind")} IN ('repertoire','alternative') THEN 'analysis' ELSE ${edgeBest("kind")} END,
+            CASE WHEN e.kind='analysis' THEN 'Excluded from this repertoire.'
+                 WHEN e.kind='information' THEN 'Illustrative line. Not scheduled for review.'
+                 WHEN e.kind='refutation' THEN 'Mistake. Only the response can be practised.' ELSE ${edgeBest("reason")} END,
             e.entry_key IS NOT NULL OR MAX(EXISTS(SELECT 1 FROM uz_entries p WHERE p.rep=o.rep AND p.entry_key=o.path)),COALESCE(e.deleted,0),COALESCE(e.kind,'')='main',
             CASE WHEN COALESCE(e.deleted,0)=1 OR e.kind='analysis' THEN 'BLOCKED' WHEN MAX(o.active)=1 THEN 'ACTIVE'
-                WHEN MAX(o.origin<2 AND o.allowed=1)=1 THEN 'INFORMATIONAL'
+                WHEN e.kind IN ('information','refutation') OR MAX(o.kind='punishment' OR (o.origin<2 AND o.allowed=1))=1 THEN 'INFORMATIONAL'
                 WHEN MIN(o.origin=2 AND o.kind!='analysis')=1 THEN 'RECONNECTABLE' ELSE 'BLOCKED' END,MIN(PRINTF('%d:%010d:%020d',o.origin,o.source_order,o.ordinal))
             FROM uz_occurrences o LEFT JOIN uz_entries e ON e.rep=o.rep AND e.valid_edge=1 AND e."before"=o.before_fen AND e.uci=o.uci
             WHERE o.rep=? $edges AND ${playableUci("o.uci")} GROUP BY o.rep,o.before_fen,o.uci""",arrayOf(rep))

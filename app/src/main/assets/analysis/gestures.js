@@ -207,12 +207,14 @@
       const s=flip,t=event.changedTouches[0];flip=null;
       if(!s || !t || s.id!==t.identifier || event.touches.length || s.black!==api.black() || s.fen!==api.fen())return;
       const dy=t.clientY-s.y,r=s.bounds;
-      if(dy<Math.max(58,r.height*.21) || Math.abs(t.clientX-s.x)>dy*.53)return;
       const square=(x,y)=>{
         const f=Math.floor((x-r.left)*8/r.width),rank=Math.floor((y-r.top)*8/r.height);
         return f<0 || f>7 || rank<0 || rank>7?null:'abcdefgh'[s.black?7-f:f]+(s.black?rank+1:8-rank);
       };
-      if(!api.flippable(square(s.x,s.y),square(t.clientX,t.clientY)))return;
+      const dest=square(t.clientX,t.clientY);
+      api.release?.(dest);
+      if(dy<Math.max(58,r.height*.21) || Math.abs(t.clientX-s.x)>dy*.53)return;
+      if(!api.flippable(square(s.x,s.y),dest))return;
       event.preventDefault();event.stopPropagation();
       api.flip();
     },{capture:true,passive:false});

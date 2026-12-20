@@ -130,7 +130,7 @@ internal class WorkspaceMenu(private val context: Context) {
 
     fun home(paired: Boolean, connection: String, analysis: () -> Unit, games: () -> Unit,
              library: () -> Unit, files: () -> Unit, profile: () -> Unit, editor: () -> Unit,
-             preview: GameThumbnailView? = null, history: () -> Unit): View = scroll(column().apply {
+             preview: GameThumbnailView? = null, training: () -> Unit = {}, history: () -> Unit): View = scroll(column().apply {
         setPadding(dp(16),dp(18),dp(16),dp(18))
         addView(strip().apply {
             isFocusable=true
@@ -163,6 +163,16 @@ internal class WorkspaceMenu(private val context: Context) {
         }
         addView(pair(tile("\uf044","Board editor",editor),tile("\uf009","Games",games)))
         addView(pair(tile("\uf15c","PGN files",files),tile("\uf02d","Repertoires",library)))
+        addView(strip().apply {
+            gravity=Gravity.CENTER_VERTICAL
+            minimumHeight=dp(64);setPadding(dp(15),0,dp(15),0)
+            background=feedback(surface,18);isFocusable=true
+            contentDescription="Training"
+            addView(glyph("\uf19d",20f),LayoutParams(dp(34),dp(40)))
+            addView(text("Training",16f),LayoutParams(0,WRAP_CONTENT,1f))
+            addView(glyph("\uf105",18f),LayoutParams(dp(26),dp(38)))
+            setOnClickListener { training() }
+        },LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply {topMargin=dp(10)})
         addView(pair(strip().apply {
             minimumHeight=dp(54);gravity=Gravity.CENTER
             background=feedback()

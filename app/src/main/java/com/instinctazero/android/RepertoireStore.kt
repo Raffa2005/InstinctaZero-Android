@@ -251,7 +251,7 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
                 for(key in data.keys()) {
                     require(key.matches(Regex("[a-f0-9]{32}")))
                     val edge=data.getJSONObject(key)
-                    require(edge.optString("kind") in listOf("","repertoire","analysis","alternative","main"))
+                    require(edge.optString("kind") in listOf("","repertoire","analysis","information","refutation","alternative","main"))
                     require(edge.optString("comment").length<=64*1024)
                     if(edge.optBoolean("added")) {
                         require(edge.getString("uci").matches(Regex("[a-h][1-8][a-h][1-8][qrbn]?")))
@@ -396,7 +396,7 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
         prepareUnified()
         val rep = request.getString("id"); val moves = checkedMoves(request)
         val kind = request.getString("kind")
-        require(kind in listOf("analysis", "alternative", "main", "delete", "restore_move", "reset", "add", "comment", "reset_comment"))
+        require(kind in listOf("analysis", "information", "refutation", "clear_label", "alternative", "main", "delete", "restore_move", "reset", "add", "comment", "reset_comment"))
         require(moves.isNotEmpty() || kind in listOf("comment","reset_comment")) { "Choose a move first" }
         val before = edits.toString()
         val previousLocal = JSONObject(overrides(rep).toString())
@@ -439,6 +439,9 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
                             .put("before",beforeFen).put("fen",edge.fen).put("uci",uci).put("san",edge.san)
                         if(kind=="delete")value.put("deleted",true) else value.remove("deleted")
                         local.put(key,value)
+                    } else if (kind=="clear_label") {
+                        val value=local.getJSONObject(key)
+                        if(value.optBoolean("added"))value.put("kind","repertoire") else local.remove(key)
                     } else if (kind=="reset") {
                         val keys=edge?.let(book::occurrenceKeys).orEmpty()
                         removedAddition = local.optJSONObject(key)?.optBoolean("added") == true || keys.any { it.second }
@@ -474,6 +477,9 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
                 "delete" -> "Deleted repertoire move"
                 "restore_move" -> "Restored repertoire move"
                 "analysis" -> "Excluded branch"
+                "information" -> "Marked informational"
+                "refutation" -> "Marked a mistake to refute"
+                "clear_label" -> "Cleared personal label"
                 "alternative" -> "Made optional alternative"
                 "comment" -> "Edited comment"
                 "reset_comment" -> "Restored source comment"

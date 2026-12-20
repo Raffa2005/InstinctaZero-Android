@@ -415,6 +415,7 @@ class MainActivity : ComponentActivity() {
         val route=libraryRoute ?: return
         libraryRoute=null
         webView.evaluateJavascript("window.InstinctaZero.openShelf("+JSONObject.quote(route)+")",null)
+        if(route=="training")setAnalysisActive(true)
         openingFile?.let { nativeBridge.document(JSONObject().put("action","import"),it) }
         openingFile=null
     }
@@ -457,7 +458,7 @@ class MainActivity : ComponentActivity() {
         boardGeneration++
         if(!pendingBoardEditor) revealAnalysis()
         webView.visibility = if(privacyRefreshPending) View.INVISIBLE else View.VISIBLE
-        if (webPageLoaded && pendingArchivedGame == null && !pendingBoardEditor && !pendingFresh && !pendingRepertoires) setAnalysisActive(true)
+        if (webPageLoaded && libraryRoute!="training" && pendingArchivedGame == null && !pendingBoardEditor && !pendingFresh && !pendingRepertoires) setAnalysisActive(true)
     }
 
     private fun showRepertoires(id: String? = null) {
@@ -746,7 +747,7 @@ class MainActivity : ComponentActivity() {
         val preview = GameThumbnailView(this, "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "white")
         return ui.home(nativeBridge.isPaired(), connectionSummary(), ::showFreshBoard,
             ::openGames, { showLibrary("books") }, {showLibrary()}, ::showProfileScreen,
-            ::showBoardEditor, preview) { showLibrary("history") }
+            ::showBoardEditor, preview, {showLibrary("training")}) { showLibrary("history") }
     }
 
     private fun drawerOverlay() = FrameLayout(this).apply {
@@ -1231,7 +1232,7 @@ class MainActivity : ComponentActivity() {
                 webPageLoaded = true
                 renderedPrivacy = ""
                 refreshPrivacyDisplay()
-                setAnalysisActive(navigation.screen == ShellScreen.ANALYSIS && pendingArchivedGame == null && !pendingBoardEditor && !pendingFresh && !pendingRepertoires)
+                setAnalysisActive(navigation.screen == ShellScreen.ANALYSIS && libraryRoute!="training" && pendingArchivedGame == null && !pendingBoardEditor && !pendingFresh && !pendingRepertoires)
                 deliverPendingArchivedGame()
                 deliverLibrary()
                 if (pendingFresh) openFreshBoard()
@@ -1383,6 +1384,7 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
         }
     }
     private val repertoireStore = RepertoireStore(activity)
+    private val trainer by lazy { OpeningTrainer(repertoireStore,activity.filesDir) }
     private val repertoireExecutor = Executors.newSingleThreadExecutor()
     private val repertoireDownloading = java.util.concurrent.atomic.AtomicBoolean(false)
     private val repertoireReads = LatestRepertoireRead()
@@ -1445,6 +1447,7 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
                 val request = JSONObject(requestJson)
                 val result = when (request.optString("action")) {
                     "catalog" -> repertoireStore.catalog()
+                    "training_catalog","training_options","training_start","training_next","training_grade","training_stop" -> trainer.handle(request)
                     "edit" -> { repertoireStore.edit(request); repertoireBackups.edited();JSONObject().put("saved", true).put("undo", repertoireStore.undoInfo() ?: JSONObject.NULL) }
                     "undo" -> { repertoireStore.undo(request.getString("token")); repertoireBackups.edited();JSONObject().put("saved", true).put("undo", JSONObject.NULL) }
                     "routes" -> repertoireStore.routes(request,read)

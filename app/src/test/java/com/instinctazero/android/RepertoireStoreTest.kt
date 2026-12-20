@@ -65,6 +65,56 @@ class RepertoireStoreTest {
         bytes = fixture.readBytes();fixture.copyTo(File(context.filesDir,"mobile_repertoire.sqlite")); store = RepertoireStore(context)
         store.install(bytes.inputStream(), RepertoireStore.hash(bytes))
     }
+    @Test fun reviewUsesOrderedContextsSurvivesRefreshAndDrillDoesNotReschedule() {
+        val options=JSONObject().put("ids",JSONArray(listOf("white","black"))).put("alternatives",true)
+        val start=JSONObject().put("action","training_start").put("options",options)
+        var time=1000000L
+        fun trainer()=OpeningTrainer(store,context.filesDir){time}
+        val engine=trainer()
+        val first=engine.handle(start)
+        assertEquals("e2e4",first.getString("answer"))
+        val grade=JSONObject().put("action","training_grade").put("token",first.getString("token")).put("correct",true)
+        assertEquals(time+2*ReviewSchedule.DAY,engine.handle(grade).getLong("due"))
+        assertEquals(time+2*ReviewSchedule.DAY,engine.handle(grade).getLong("due"))
+        val second=engine.handle(JSONObject().put("action","training_next").put("token",first.getString("token")))
+        assertEquals("g1f3",second.getString("answer"))
+        assertEquals("e7e5",second.getString("last"))
+        store.install(bytes.inputStream(),RepertoireStore.hash(bytes))
+        assertEquals("g1f3",trainer().handle(start).getString("answer"))
+        assertEquals("e2e4",trainer().handle(start.put("drill",true)).getString("answer"))
+        assertEquals("e7e5",trainer().handle(start.put("branch",fen(listOf("e2e4"))).put("options",
+            JSONObject().put("ids",JSONArray(listOf("black"))))).getString("answer"))
+        start.remove("branch");start.put("options",options).put("drill",false)
+        time+=2*ReviewSchedule.DAY
+        assertEquals("e2e4",trainer().handle(start).getString("answer"))
+    }
+
+    @Test fun practiceDistinguishesExamplesMistakesAndExclusionsAcrossUndo() {
+        val trainer=OpeningTrainer(store,context.filesDir)
+        val options=JSONObject().put("ids",JSONArray(listOf("white"))).put("alternatives",true)
+        val start=JSONObject().put("action","training_start").put("options",options).put("branch",fen(listOf("e2e4")))
+        val line=listOf("e2e4","e7e5")
+        fun arrival(path:List<String>)=store.lookup(request(path).put("edgeHints",true)).getJSONArray("results").getJSONObject(0).getString("arrival")
+        edit(line,"information")
+        assertEquals(0,trainer.handle(start).getInt("total"))
+        assertTrue(arrival(line).startsWith("info"))
+        edit(line,"refutation")
+        assertEquals("refutation",arrival(line))
+        assertEquals("punishment",arrival(line+"g1f3"))
+        options.put("refutations",true)
+        assertEquals("g1f3",trainer.handle(start).getString("answer"))
+        val backup=store.backupSnapshot()
+        store.undo(store.undoInfo()!!.getString("token"))
+        assertTrue(arrival(line).startsWith("info"))
+        store.restoreBackup(backup)
+        assertEquals("refutation",arrival(line))
+        edit(line,"analysis")
+        assertEquals("excluded",arrival(line))
+        assertEquals(0,trainer.handle(start).getInt("total")) // No quiz from an illustrative reply.
+        edit(line,"clear_label")
+        assertTrue(result(line).getBoolean("theory"))
+    }
+
     @Test fun warmTheoryAndMarkerCachesAvoidOpeningTheDatabase() {
         val connections = mutableListOf<SQLiteDatabase>()
         val counted = RepertoireStore(context) { file ->

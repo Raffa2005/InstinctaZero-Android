@@ -106,7 +106,8 @@ internal class RepertoireIndexedBook(private val db:SQLiteDatabase,private val r
         return when {
             state==Transition.BLOCKED -> "excluded"
             state==Transition.ACTIVE -> if(converges(before,fen)) "transposition" else "theory"
-            state==Transition.INFORMATIONAL && active -> "info-transposition"
+            state==Transition.INFORMATIONAL && edge?.kind=="punishment" -> "punishment"
+            state==Transition.INFORMATIONAL && active && edge?.kind!="refutation" -> "info-transposition"
             state==Transition.INFORMATIONAL && edge?.kind=="refutation" -> "refutation"
             state==Transition.INFORMATIONAL -> "information"
             state==Transition.MISSING && active -> "transposition"
@@ -190,6 +191,7 @@ internal class RepertoireIndexedBook(private val db:SQLiteDatabase,private val r
         return JSONObject().put("uci",edge.uci).put("san",edge.san).put("fen",edge.fen).put("theory",edge.active)
             .put("transposition",route=="transposition" || route=="info-transposition")
             .put("arrival",route)
+            .put("personalLabel",adjustments(edge.before)[edge.uci]?.kind ?: "")
             .put("recommendation",recommendation(edge,side)).put("deleted",deleted(edge)).put("alternative",edge.optional).put("own",own)
             .put("kind",if(edge.active && edge.optional && own)"alternative" else edge.kind).put("reason",edge.reason).put("edited",edge.edited).put("deviation",0)
             .put("comments",if(edge.reentry)target.getJSONArray("comments") else noteOverride(edge.fen,notes(edge.before,edge.uci)))
