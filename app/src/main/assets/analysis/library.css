@@ -197,5 +197,5 @@
   .board-menu button,.paste-area button,#library .shelf-actions button,.pgn-dialog button{transition:transform 155ms cubic-bezier(.2,0,0,1),background-color 120ms ease-out}
   .board-menu button:active,.paste-area button:active,#library .shelf-actions button:active,.pgn-dialog button:active{transition-duration:70ms;transform:scale(.97)}
   .tabs button,.actions button{transition:color 130ms ease-out,background-color 100ms ease-out}
-  #library .database-extra:not([hidden]),.rep-comments,.pe-head{animation:pop-in 170ms cubic-bezier(.2,0,0,1)}
+  #library .database-extra:not([hidden]){animation:pop-in 170ms cubic-bezier(.2,0,0,1)}
 }

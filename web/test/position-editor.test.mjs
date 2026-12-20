@@ -6,7 +6,7 @@ const sandbox={};sandbox.window=sandbox;
 for(const file of ['chess-rules.js','position-editor.js'])vm.runInNewContext(await readFile(new URL('../../app/src/main/assets/analysis/'+file,import.meta.url),'utf8'),sandbox);
 const P=sandbox.InstinctaZeroPosition,Chess=sandbox.InstinctaZeroChessRules.Chess;
 test('FEN round trips preserve side, castling, EP and both counters',()=>{
- for(const fen of [P.START,'r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 23 99','4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 17']){
+ for(const fen of [P.START,'4k3/8/8/8/8/4P3/PPPPPPPP/RNBQKBNR w KQ - 0 1','r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 23 99','4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 17']){
   const state=P.parse(fen);assert.equal(P.fen(state),fen);assert.equal(P.validate(state).fen,fen);
  }
  assert.equal(P.fen(P.parse('4k3/8/8/8/8/8/8/4K3 w - -')),'4k3/8/8/8/8/8/8/4K3 w - - 0 1');

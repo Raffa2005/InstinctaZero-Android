@@ -69,14 +69,14 @@ class MainActivity : ComponentActivity() {
     private lateinit var nativePage: FrameLayout
     private var displayedScreen: ShellScreen? = null
     private val settle = android.view.animation.PathInterpolator(.2f,0f,0f,1f)
-    private fun View.arrive(back:Boolean) {
+    private fun View.arrive(back:Boolean, opaque:Boolean=false) {
         animate().cancel()
         if(!android.animation.ValueAnimator.areAnimatorsEnabled()){
             translationX=0f;alpha=1f
             return
         }
-        translationX=(if(back) -16.dp else 24.dp).toFloat()
-        alpha=0f
+        translationX=(if(back) -16.dp else if(opaque) 12.dp else 24.dp).toFloat()
+        alpha=if(opaque)1f else 0f
         animate().translationX(0f).alpha(1f).setDuration(if(back)180L else 240L)
             .setInterpolator(settle).start()
     }
@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
     private var pendingFresh = false
     private var pendingRepertoires = false
     private var pendingBoardEditor = false
+    private var boardGeneration = 0L
     private var pendingRepertoireId: String? = null
     private val repertoireLibrary = RepertoireLibraryState()
     private var bookLoginResult:BookLogin?=null
@@ -350,6 +351,7 @@ class MainActivity : ComponentActivity() {
     private var gameList: ListView? = null
     internal fun leaveBoard() {
         if(navigation.screen!=ShellScreen.ANALYSIS)return
+        pendingBoardEditor=false
         navigation.pop()
         setAnalysisActive(false)
         nativeBridge.cancelAll("left board")
@@ -452,9 +454,8 @@ class MainActivity : ComponentActivity() {
         cancelPairingIfActive("left profile")
         navigation.showAnalysis()
         archiveLoading = false
-        if(displayedScreen!=ShellScreen.ANALYSIS)webView.arrive(back=false)
-        displayedScreen=ShellScreen.ANALYSIS
-        nativeLayer.visibility = View.GONE
+        boardGeneration++
+        if(!pendingBoardEditor) revealAnalysis()
         webView.visibility = if(privacyRefreshPending) View.INVISIBLE else View.VISIBLE
         if (webPageLoaded && pendingArchivedGame == null && !pendingBoardEditor && !pendingFresh && !pendingRepertoires) setAnalysisActive(true)
     }
@@ -466,6 +467,12 @@ class MainActivity : ComponentActivity() {
         if (webPageLoaded) openRepertoirePage()
     }
 
+    private fun revealAnalysis(editor:Boolean=false) {
+        if(displayedScreen!=ShellScreen.ANALYSIS)webView.arrive(back=false,opaque=editor)
+        displayedScreen=ShellScreen.ANALYSIS
+        nativeLayer.visibility = View.GONE
+    }
+
     private fun showBoardEditor() {
         nativeBridge.cancelAll("opened board editor")
         pendingBoardEditor=true;showAnalysisScreen()
@@ -473,7 +480,16 @@ class MainActivity : ComponentActivity() {
     }
     private fun openBoardEditorPage() {
         pendingBoardEditor=false
-        webView.evaluateJavascript("window.InstinctaZero&&window.InstinctaZero.openBoardEditor&&window.InstinctaZero.openBoardEditor();void 0;",null)
+        val generation = boardGeneration
+        // Keep Home covering the warm board until the editor is ready to draw.
+        webView.evaluateJavascript("window.InstinctaZero.openBoardEditor();void 0;") {
+            if (isDestroyed || generation != boardGeneration) return@evaluateJavascript
+            webView.postVisualStateCallback(generation, object : WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) {
+                    if (!isDestroyed && requestId == boardGeneration && navigation.screen == ShellScreen.ANALYSIS) revealAnalysis(editor=true)
+                }
+            })
+        }
         setAnalysisActive(true)
     }
 
@@ -2204,7 +2220,7 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
         val normalizedHistory = JSONArray()
         for (index in 0 until history.length()) {
             val move = history.getString(index)
-            require(move.matches(Regex("[a-h][1-8][a-h][1-8][qrbn]?"))) { "Invalid move history." }
+            require(move.matches(StudyDatabase.uciPattern)) { "Invalid move history." }
             normalizedHistory.put(move)
         }
         // Only a separate position study may supply a root. The PC validates its

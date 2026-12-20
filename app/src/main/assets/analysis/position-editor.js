@@ -49,10 +49,8 @@
   }
   function validate(s) {
     const values=Object.values(s.pieces);
-    for(const [color,k,p] of [['White','K','P'],['Black','k','p']]) {
+    for(const [color,k] of [['White','K'],['Black','k']]) {
       if(values.filter(x=>x===k).length!==1)return {error:'Place exactly one '+color+' king.'};
-      if(values.filter(x=>x===p).length>8)return {error:color+' cannot have more than eight pawns.'};
-      if(values.filter(x=>color==='White'?x===x.toUpperCase():x===x.toLowerCase()).length>16)return {error:color+' cannot have more than sixteen pieces.'};
     }
     if(Object.entries(s.pieces).some(([sq,p])=>p.toLowerCase()==='p'&&/[18]$/.test(sq)))return {error:'Pawns cannot be on the first or eighth rank.'};
     if([...s.rights].some(k=>!canCastle(s,k)))return {error:'Castling needs the king and rook on their starting squares. Turn off the unavailable right in State.'};
@@ -116,6 +114,13 @@
       const last=gesture;gesture=null;
       if(!last)return;
       const touch=e.changedTouches[0];
+      // Never take a long drag away from a piece or a tap-to-move selection.
+      if(touch && last.square && !last.previous && !state.pieces[last.square]){
+        const dy=touch.clientY-last.y;
+        if(dy>=board.clientHeight*.4 && Math.abs(touch.clientX-last.x)<dy*.23){
+          e.preventDefault();e.stopPropagation();flipView();return;
+        }
+      }
       if(touch)last.moved ||= Math.hypot(touch.clientX-last.x,touch.clientY-last.y)>=8;
       // A quick release can precede Chessground's next animation frame. Use the
       // actual release square rather than its last rendered hover square.
@@ -134,13 +139,13 @@
       squares.innerHTML='';
       for(let i=0;i<64;i++){const file=black?7-i%8:i%8,rank=black?1+Math.floor(i/8):8-Math.floor(i/8),sq=String.fromCharCode(97+file)+rank,b=document.createElement('button');b.setAttribute('aria-label',sq);b.onclick=()=>tapSquare(sq,ground.state.selected);squares.appendChild(b);}
       if(page==='pieces') {
-        panel.innerHTML='<div class="pe-palette">'+[...'KQRBNPkqrbnp'].map(p=>'<button data-pe-piece="'+p+'" aria-label="'+(p===p.toUpperCase()?'White ':'Black ')+roles[p.toLowerCase()]+'" aria-pressed="'+(tool===p)+'" class="'+(tool===p?'selected':'')+'"><img alt="" src="pieces/'+(p===p.toUpperCase()?'w':'b')+p.toUpperCase()+'.svg"></button>').join('')+'</div><div class="pe-tools">'+[['data-pe-tool="move"','f047','Move'],['data-pe-tool="erase"','f12d','Erase'],['data-pe-undo','f0e2','Undo'],['data-pe-clear','f1f8','Clear'],['data-pe-reset','f015','Reset']].map(([attr,code,label])=>'<button '+attr+' aria-label="'+label+'">'+icon(code)+'<small>'+label+'</small></button>').join('')+'<button data-pe-reverse aria-label="Reverse coordinates" title="Rotate the pieces 180°, not the view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7a8 8 0 0 1 14-1m0-4v4h-4M19 17a8 8 0 0 1-14 1m0 4v-4h4"/><path d="M9 9h6v6H9z"/></svg><small>Rotate</small></button></div>';
+        panel.innerHTML='<div class="pe-palette">'+[...'KQRBNPkqrbnp'].map(p=>'<button data-pe-piece="'+p+'" aria-label="'+(p===p.toUpperCase()?'White ':'Black ')+roles[p.toLowerCase()]+'" aria-pressed="'+(tool===p)+'" class="'+(tool===p?'selected':'')+'"><img alt="" src="pieces/'+(p===p.toUpperCase()?'w':'b')+p.toUpperCase()+'.svg"></button>').join('')+'</div><div class="pe-tools">'+[['data-pe-tool="move"','f047','Move'],['data-pe-tool="erase"','f12d','Erase'],['data-pe-undo','f0e2','Undo'],['data-pe-clear','f1f8','Clear'],['data-pe-reset','f015','Reset']].map(([attr,code,label])=>'<button '+attr+' aria-label="'+label+'">'+icon(code)+'<small>'+label+'</small></button>').join('')+'<button data-pe-reverse aria-label="Invert coordinates" title="Invert coordinates: a1 ↔ h8, colours stay the same"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7a8 8 0 0 1 14-1m0-4v4h-4M19 17a8 8 0 0 1-14 1m0 4v-4h4"/><path d="M9 9h6v6H9z"/></svg><small>Invert</small></button></div>';
         panel.querySelectorAll('[data-pe-piece]').forEach(b=>b.onclick=()=>{tool=tool===b.dataset.pePiece?'erase':b.dataset.pePiece;ground.cancelMove();render();});
         panel.querySelectorAll('[data-pe-tool]').forEach(b=>{b.classList.toggle('selected',b.dataset.peTool===tool);b.setAttribute('aria-pressed',String(b.dataset.peTool===tool));b.onclick=()=>{tool=b.dataset.peTool;ground.cancelMove();render();};});
         panel.querySelector('[data-pe-undo]').disabled=!undo.length;panel.querySelector('[data-pe-undo]').onclick=()=>{state=parse(undo.pop());notice='';sync();};
         panel.querySelector('[data-pe-clear]').onclick=()=>{stash();state=parse('8/8/8/8/8/8/8/8 w - - 0 1');tool='K';sync();};
         panel.querySelector('[data-pe-reset]').onclick=()=>{stash();state=parse(START);tool='move';sync();};
-        panel.querySelector('[data-pe-reverse]').onclick=()=>{ground.cancelMove();stash();reverseCoordinates(state);notice='Pieces rotated 180°. Check castling and en-passant in State.';sync();};
+        panel.querySelector('[data-pe-reverse]').onclick=()=>{ground.cancelMove();stash();reverseCoordinates(state);notice='Coordinates inverted. Check castling and en-passant in State.';sync();};
       } else if(page==='state') {
         panel.innerHTML='<div class="pe-turn"><span>To move</span><button data-pe-turn="w">White</button><button data-pe-turn="b">Black</button></div><div class="pe-rights"><span>Castling</span>'+[... 'KQkq'].map(k=>'<button data-pe-right="'+k+'" aria-label="'+(k===k.toUpperCase()?'White ':'Black ')+(k.toLowerCase()==='k'?'kingside':'queenside')+' castling">'+(k===k.toUpperCase()?'♔ ':'♚ ')+(k.toLowerCase()==='k'?'O-O':'O-O-O')+'</button>').join('')+'</div><label class="pe-ep">En-passant <select aria-label="En-passant square"><option value="-">None</option>'+[...new Set([...epOptions(state),...(state.ep==='-'?[]:[state.ep])])].map(sq=>'<option value="'+sq+'">'+sq+'</option>').join('')+'</select></label><div class="pe-counters">'+['half','full'].map(k=>'<span>'+(k==='half'?'Halfmove clock':'Move number')+'</span><button data-pe-count="'+k+'" data-delta="-1" aria-label="Decrease '+k+' counter">−</button><output>'+state[k]+'</output><button data-pe-count="'+k+'" data-delta="1" aria-label="Increase '+k+' counter">+</button>').join('')+'</div>';
         panel.querySelectorAll('[data-pe-turn]').forEach(b=>{b.classList.toggle('selected',b.dataset.peTurn===state.turn);b.onclick=()=>{if(state.turn===b.dataset.peTurn)return;stash();state.turn=b.dataset.peTurn;state.ep='-';sync();};});
@@ -158,7 +163,8 @@
     }
     function close(accepted){gesture=null;ground.cancelMove();opened=false;el.hidden=true;api.close(accepted||null,black);}
     el.querySelectorAll('[data-pe-close]').forEach(b=>b.onclick=()=>close(null));
-    el.querySelector('[data-pe-flip]').onclick=()=>{black=!black;sync();};
+    function flipView(){ground.cancelMove();black=!black;sync();}
+    el.querySelector('[data-pe-flip]').onclick=flipView;
     el.querySelectorAll('[data-pe-tab]').forEach(b=>b.onclick=()=>{
       const order=['pieces','state','fen'],dir=order.indexOf(b.dataset.peTab)-order.indexOf(page);
       page=b.dataset.peTab;notice='';fenError=false;render();resize();
@@ -171,9 +177,9 @@
       let draft=null;try{draft=JSON.parse(api.getDraft?.()||'null');}catch(_){}
       try{state=parse(!useCurrent&&draft?.fen?draft.fen:currentFen);}catch(_){state=parse(START);}
       black=!useCurrent&&draft?.fen?!!draft.black:!!currentBlack;tool='move';page='pieces';undo=[];notice='';fenError=false;opened=true;el.hidden=false;
-      if(!ground)ground=window.LegacyChessground(board,{fen:placement(state),coordinates:true,autoCastle:false,animation:{enabled:false},movable:{color:'both',free:true,showDests:false},premovable:{enabled:false},draggable:{enabled:true,distance:8,magnified:false,deleteOnDropOff:true},events:{change:acceptGroundChanges}});
+      if(!ground)ground=window.LegacyChessground(board,{fen:placement(state),orientation:black?'black':'white',coordinates:true,autoCastle:false,animation:{enabled:false},movable:{color:'both',free:true,showDests:false},premovable:{enabled:false},draggable:{enabled:true,distance:8,magnified:false,deleteOnDropOff:true},events:{change:acceptGroundChanges}});
       sync();
-      window.enterView(panel,0,14,205);
+      ground.setBounds(board.getBoundingClientRect());ground.redrawSync();
     }};
   };
 }());

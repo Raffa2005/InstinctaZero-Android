@@ -76,9 +76,9 @@
     fish.error = '';
     displayedRoots = [];
   }
-  function startPhoneFish() {
+  function startPhoneFish(immediate=false) {
     if (fish.local !== 'off' && analysisActive && !document.hidden && !gameLoading && !editingPosition())
-      localFish.search(fish.local,chess.fen(),studyContext.initialFen,history(),settings.sfLines,settings.sfDepth);
+      localFish.search(fish.local,chess.fen(),studyContext.initialFen,history(),settings.sfLines,settings.sfDepth,immediate);
   }
   function visibleRank(moves,to) {
     if (displayedFen !== chess.fen()) return null;
@@ -96,9 +96,9 @@
   function legalDests() { const result = {}; legalMoves().forEach(move => (result[move.from] || (result[move.from] = [])).push(move.to)); return result; }
   function sync(lastMove) { ground.set({ fen: chess.fen(), turnColor: color(), dests: legalDests(), lastMove: lastMove || null }); }
   function mainlineChild(node) { return node && node.children ? node.children[0] || null : null; }
-  function remember(move, number, mover, defer=false) {
-    let child = cursor.children.find(item => item.san === move.san && item.fen === chess.fen());
-    if (!child) { child = { id: ++nodeId, note:cursor.children.length?'{"personal":true}':'', fen: chess.fen(), san: move.san, move: { from: move.from, to: move.to, promotion: move.promotion || null }, number, color: mover, parent: cursor, children: [], selectedChild: null }; cursor.children.push(child); changedBranch(cursor); }
+  function remember(move, number, mover, defer=false, fen=chess.fen()) {
+    let child = cursor.children.find(item => item.san === move.san && item.fen === fen);
+    if (!child) { child = { id: ++nodeId, note:cursor.children.length?'{"personal":true}':'', fen, san: move.san, move: { from: move.from, to: move.to, promotion: move.promotion || null }, number, color: mover, parent: cursor, children: [], selectedChild: null }; cursor.children.push(child); changedBranch(cursor); }
     cursor.selectedChild = mainlineChild(cursor);
     cursor = child; if(!defer)saveStudyNow(); return child;
   }
@@ -329,18 +329,20 @@
     if(engine.attempts>=3){engine.status='error';engine.error='Analysis interrupted. Open Engine and tap Retry.';renderActivePanel();return;}
     engine.attempts++;scheduleAnalysis(true);
   }
-  function scheduleAnalysis(retry=false) {
+  function scheduleAnalysis(retry=false,immediate=false) {
     if(gameLoading || editingPosition() || (repertoirePanel && repertoirePanel.isLibrary()) || document.getElementById?.("app")?.inert)return;
     if(!analysisActive){resetTransport();return;}
-    if (!retry) startPhoneFish();
+    if (!retry) startPhoneFish(immediate);
     if(!settings.enabled && !fish.server){clearEngine('off');renderActivePanel();return;}
     if(!native()){engine.status='disconnected';renderActivePanel();return;}
     stopEngineTransport();if(!retry)engine.attempts=0;engine.received=false;
     engine.status=retry?'retrying':'starting';engine.error=retry?'Connection interrupted. Retrying this position…':'';renderActivePanel();
-    engine.timer=setTimeout(()=>{
+    const start=()=>{
       engine.timer=null;if(!analysisActive || (!settings.enabled && !fish.server) || document.hidden)return;
       try{engine.requestId=native().startAnalysis(JSON.stringify(studyRequest()));watchAnalysis();}catch(_){recoverAnalysis();}
-    },retry?Math.min(5000,1000*2**(engine.attempts-1)):120);
+    };
+    if(immediate && !retry)start();
+    else engine.timer=setTimeout(start,retry?Math.min(5000,1000*2**(engine.attempts-1)):120);
   }
   function requestBook() { if (document.getElementById?.("app")?.inert || gameLoading || editingPosition()) return;  if (!analysisActive || tab !== 'book' || !native()) { cancelBookRequest(); renderActivePanel(); return; } cancelBookRequest(); bookSettingsDirty = false; book.loading = true; book.error = ''; renderActivePanel(); try { book.requestId = native().requestExplorer(JSON.stringify({...explorerRequest(),fen:chess.fen()})); } catch (_) { book.loading = false; book.error = 'Connection unavailable'; renderActivePanel(); } }
   function projectAnalysisToChild(data, move, targetNodes) {
@@ -378,25 +380,43 @@
   function coherentAnalysisSnapshot(data, targetNodes) { if (!data || !Array.isArray(data.lines) || data.search_phase === 'provisional') return null; const joined = joinedPositiveLines(data), authoritative = data.search_phase === 'ready' || data.search_phase === 'final'; if (!joined.lines.length && !authoritative) return null; return Object.assign({}, data, { inherited:false, mobile_backend:settings.backend, target_nodes:targetNodes == null ? data.target_nodes : targetNodes, lines:joined.lines, move_stats:joined.stats }); }
   function applyAnalysisSnapshot(snapshot, status, redraw = true) { engine.lastGood = snapshot; engine.lines = snapshot && Array.isArray(snapshot.lines) ? snapshot.lines : []; engine.stats = snapshot || null; engine.progress = snapshot && snapshot.progress || null; engine.status = status || 'cached'; engine.error = ''; if (redraw) renderArrows(engine.lines); }
   function restoreCachedAnalysis() { const cached = cursor.analysisCache, target = finiteMetric(cached && cached.target_nodes); if (cached && target === settings.nodes && cached.mobile_backend === settings.backend) applyAnalysisSnapshot(cached, cached.inherited ? 'inherited' : 'cached'); else { engine.status = 'idle'; engine.lastGood = null; engine.lines = []; engine.stats = null; engine.progress = null; engine.error = ''; renderArrows([]); } }
-  function onPositionChanged() { if(root.children.length)pasteOffer=null;gestures.cancel(false); if (gameLoading || editingPosition()) return; if (repertoirePanel) repertoirePanel.refresh(); resetTransport(); restoreCachedAnalysis(); scheduleAnalysis(); if (tab === 'book') requestBook(); renderActivePanel(); }
+  function onPositionChanged(immediate=false) { if(root.children.length)pasteOffer=null;gestures.cancel(false); if (gameLoading || editingPosition()) return; if (repertoirePanel) repertoirePanel.refresh(); resetTransport(); restoreCachedAnalysis(); scheduleAnalysis(false,immediate); if (tab === 'book') requestBook(); renderActivePanel(); }
   function finiteMetric(value) { if (value === null || value === undefined || value === '') return null; const number = Number(value); return Number.isFinite(number) ? number : null; }
   function compactCount(value) { const number = Math.max(0, finiteMetric(value) || 0); if (number >= 1000000) return (number / 1000000).toFixed(number >= 10000000 ? 0 : 1).replace(/\.0$/, '') + 'M'; if (number >= 1000) return (number / 1000).toFixed(number >= 100000 ? 0 : 1).replace(/\.0$/, '') + 'K'; return String(Math.round(number)); }
   function whiteEvalText(line) { if (line && line.white_score != null && line.white_score !== 'n/a') return String(line.white_score); const mate = finiteMetric(line && line.white_mate); if (mate !== null) return '#' + mate; const cp = finiteMetric(line && line.white_cp); return cp === null ? '—' : (cp / 100 >= 0 ? '+' : '') + (cp / 100).toFixed(2); }
   function engineMoveStats() { const stats = engine.stats || {}; const source = Array.isArray(stats.move_stats) && stats.move_stats.length ? stats.move_stats : (Array.isArray(stats.root_move_stats) ? stats.root_move_stats : []); return new Map(source.map(item => [item.uci, item])); }
   function leelaStatBar(rootStat, totalVisits) { const prior = finiteMetric(rootStat && rootStat.prior), visits = finiteMetric(rootStat && rootStat.visits); const priorPercent = prior === null ? 0 : Math.max(0, Math.min(100, prior * 100)); const visitPercent = visits === null || totalVisits <= 0 ? 0 : Math.max(0, Math.min(100, visits / totalVisits * 100)); const label = 'Prior ' + (prior === null ? 'unknown' : priorPercent.toFixed(1) + '%') + '; ' + (visits === null ? 'unknown visits' : compactCount(visits) + ' visits, ' + visitPercent.toFixed(1) + '% of root visits'); return '<svg class="leela-stat-bar" viewBox="0 0 100 8" role="img" aria-label="' + safe(label) + '"><rect class="stat-track" width="100" height="8" rx="4"/><rect class="stat-prior" width="' + priorPercent + '" height="4"/><rect class="stat-visits" y="4" width="' + visitPercent + '" height="4"/></svg>'; }
   function leelaPanel() {
-    const status = engine.progress ? ' ' + safe(engine.progress.visits || 0) + '/' + safe(engine.progress.target || settings.nodes) : engine.status === 'starting' ? ' starting' : engine.status === 'disconnected' ? ' disconnected' : '';
-    const rootStats = engineMoveStats();
-    const stats = engine.stats || {}; const statValues = [...rootStats.values()]; const reportedRootVisits = finiteMetric(stats.total_nodes != null ? stats.total_nodes : stats.nodes); const summedRootVisits = statValues.reduce((total, stat) => total + Math.max(0, finiteMetric(stat.visits) || 0), 0); const totalRootVisits = reportedRootVisits !== null && reportedRootVisits > 0 ? reportedRootVisits : summedRootVisits; const rows = engine.lines.length ? engine.lines.map((line, index) => { const rootMove = Array.isArray(line.pv) ? line.pv[0] : ''; const rootStat = rootStats.get(rootMove) || {}; const visits = finiteMetric(rootStat.visits); const prior = finiteMetric(rootStat.prior); const statText = (visits === null ? '— visits' : compactCount(visits) + ' visits') + ' · ' + (prior === null ? '— prior' : (Math.max(0, Math.min(100, prior * 100))).toFixed(1) + '% prior'); return '<button class="pv" data-pv="' + index + '" data-pv-uci="' + safe(rootMove) + '"><strong>' + safe(whiteEvalText(line)) + leelaStatBar(rootStat, totalRootVisits) + '</strong><span class="pv-copy"><small>' + safe(statText) + '</small><span>' + safe((line.san || []).join(' ') || (line.pv || []).join(' ')) + '</span></span></button>'; }).join('') : '<div class="empty">' + (engine.error ? safe(privacy.error(engine.error,'Leela unavailable. Check the PC connection or retry analysis.')) : 'Waiting for Leela…') + '</div>';
-    const progress = engine.progress || {}, visits = progress.visits || 0;
-    const notice=engine.lines.length && engine.error ? '<div class="empty" role="status">'+safe(privacy.error(engine.error,'Leela unavailable. Retry analysis.'))+'</div>' : '';
-    return notice + '<div class="stats"><span><b>visits:</b> ' + safe(visits) + '/' + safe(progress.target || settings.nodes) + '</span><span><b>nodes:</b> ' + safe(stats.total_nodes || stats.nodes || visits) + '</span><span><b>n/s:</b> ' + safe(stats.nps || progress.nps || 0) + '</span><span><b>time:</b> ' + safe(stats.elapsed_ms != null ? Math.round(stats.elapsed_ms / 1000) + 's' : '—') + '</span></div>' + rows + (engine.status==='error' || engine.status==='disconnected' ? '<button class="rep-button" data-engine-retry>Retry Leela</button>' : '');
+    const stats=engine.stats || {}, progress=engine.progress || {}, rootStats=engineMoveStats();
+    const nodes=finiteMetric(stats.total_nodes != null ? stats.total_nodes : stats.nodes);
+    const total=nodes>0 ? nodes : [...rootStats.values()].reduce((sum,s)=>sum+Math.max(0,finiteMetric(s.visits)||0),0);
+    const visits=progress.visits ?? total, nps=stats.nps ?? progress.nps;
+    const label='Leela<small>' + safe(visits) + '/' + safe(progress.target || settings.nodes) +
+      (nodes && nodes!==visits?' · '+compactCount(nodes)+' nodes':'') +
+      (nps?' · '+compactCount(nps)+' n/s':'') +
+      (stats.elapsed_ms!=null?' · '+safe(Math.round(stats.elapsed_ms/1000))+'s':'')+'</small>';
+    const rows=engine.lines.map((line,index)=>{
+      const moves=line.san?.length ? line.san : line.pv || [];
+      const rootMove=line.pv?.[0] || '', rootStat=rootStats.get(rootMove) || {};
+      const count=finiteMetric(rootStat.visits), prior=finiteMetric(rootStat.prior);
+      const detail=[count===null?'':compactCount(count)+' visits',prior===null?'':(100*prior).toFixed(1)+'% prior'].filter(Boolean).join(' · ');
+      return '<button class="pv" data-pv="'+index+'" data-pv-uci="'+safe(rootMove)+'">'+
+        '<strong>'+safe(whiteEvalText(line))+leelaStatBar(rootStat,total)+'</strong>'+
+        '<span class="pv-copy"><small>'+safe(detail)+'</small><b>'+safe(moves[0] || '')+'</b>'+
+        '<span>'+safe(moves.slice(1).join(' '))+'</span></span></button>';
+    }).join('');
+    const notice=engine.error?'<div class="empty" role="status">'+safe(privacy.error(engine.error,'Leela unavailable. Retry analysis.'))+'</div>':'';
+    const retry=engine.status==='error' || engine.status==='disconnected' ? '<button class="rep-button" data-engine-retry>Retry Leela</button>' : '';
+    return {id:'leela',label,body:notice+(rows || (notice?'':'<div class="empty">Waiting for Leela…</div>'))+retry};
   }
-  function stockfishPanel(label,lines,message) {
-    return (lines.length ? lines.map(line=>{
+  function stockfishPanel(id,label,lines,message) {
+    const rows=lines.map(line=>{
       const uci=line.pv[0], pv=line.san || (line.san=fishSan(line.pv));
-      return '<button class="pv" data-uci="'+safe(uci)+'"><strong>'+safe(whiteEvalText(line))+'</strong><span class="pv-copy"><small>Depth '+safe(line.depth)+'</small>'+safe(pv.join(' '))+'</span></button>';
-    }).join('') : '<div class="empty">'+safe(message || 'Waiting for analysis…')+'</div>');
+      return '<button class="pv" data-uci="'+safe(uci)+'"><strong>'+safe(whiteEvalText(line))+'</strong>'+
+        '<span class="pv-copy"><b>'+safe(pv[0] || uci)+'</b> '+safe(pv.slice(1).join(' '))+'</span>'+
+        (line.depth!=null?'<small>Depth '+safe(line.depth)+'</small>':'')+'</button>';
+    }).join('');
+    return {id,label,body:rows || '<div class="empty">'+safe(message || 'Waiting for analysis…')+'</div>'};
   }
   function fishSan(pv) {
     const board=new Chess(chess.fen()), moves=[];
@@ -404,12 +424,10 @@
     return moves;
   }
   function paintEngines() {
-    const pane=(id,label,body)=>({id,label,body});
-    const sf=(id,label,lines,error)=>pane(id,label+' <b>'+safe(whiteEvalText(lines[0]))+'</b>',stockfishPanel(label,lines,error));
     const parts=[];
-    if(fish.server)parts.push(sf('pc','Stockfish · PC',fish.pcLines,fish.pcError || (engine.error?'PC analysis unavailable.':'')));
-    if(fish.local!=='off')parts.push(sf('phone','Stockfish · phone',fish.phoneLines,fish.error));
-    if(settings.enabled)parts.push(pane('leela','Leela <b>'+safe(whiteEvalText(engine.lines[0] || engine.stats?.inherited_eval))+'</b>',leelaPanel()));
+    if(fish.server)parts.push(stockfishPanel('pc','Stockfish · PC',fish.pcLines,fish.pcError || (engine.error?'PC analysis unavailable.':'')));
+    if(fish.local!=='off')parts.push(stockfishPanel('phone','Stockfish · phone',fish.phoneLines,fish.error));
+    if(settings.enabled)parts.push(leelaPanel());
     if(!parts.length){
       panel.innerHTML='<div class="empty">Engines off · use the settings gear to enable analysis.</div>';return;
     }
@@ -538,13 +556,14 @@
       '</div><div class="board-shortcuts">'+
       tile('data-first','f048','','First move',!cursor.parent)+
       tile('data-last','f051','','Last move',!mainlineChild(cursor))+
+      tile('data-shelf="share"','f1e0','','Share PGN')+
       (studyContext.editedPosition?tile('data-source-board','f0e2','','Return to saved board'):'')+
       tile('data-delete','f1f8','','Delete current branch',!cursor.parent)+
       '</div></div>';
   }
   function heading() {
     const chapter=studyContext.course && (library.position() || studyContext.course);
-    document.getElementById('chapter-nav').hidden=!chapter || !!gameLoading;
+    document.getElementById('chapter-nav').hidden=!chapter || Number(studyContext.course.count)===1 || !!gameLoading;
     if(chapter) {
       document.querySelector('[data-chapter-count]').textContent=chapter.n+' / '+chapter.count;
       document.querySelector('[data-chapter="-1"]').disabled=chapter.n<=1;
@@ -1038,14 +1057,13 @@
       ground.cancelMove();
       ground.set({fen:frame.fen,turnColor:frame.fen.split(' ')[1]==='w'?'white':'black',lastMove:frame.last || null,dests:{}});
     },
-    commit:line=>{
+    commit:frames=>{
+      // The scrubber already validated every ply and captured its exact SAN/FEN.
+      // Keep every tree edge (including promotions) but load the live board once.
       clearClickChoice();
-      for(const u of line){
-        const number=chess.moveNumber(),mover=chess.turn();
-        const move=chess.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]});
-        remember(move,number,mover,true);
-      }
-      saveStudyNow();sync(null);onPositionChanged();
+      chess.load(frames.at(-1).fen);
+      for(const frame of frames)remember(frame,frame.number,frame.color,true,frame.fen);
+      saveStudyNow();sync(null);onPositionChanged(true);
     }
   });
   const slot=()=>studyContext.workspace || (studyContext.editedPosition?'position':'study');

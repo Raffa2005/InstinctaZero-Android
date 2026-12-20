@@ -142,9 +142,7 @@ internal class WorkspaceMenu(private val context: Context) {
                 addView(glyph("\uf201",21f),LayoutParams(dp(26),dp(32)))
                 addView(title("Analysis board",18f).apply { setPadding(0,dp(12),0,0) })
             },LayoutParams(0,WRAP_CONTENT,1f))
-            if(preview!=null)addView(preview.apply {
-                background=round(highlight,7);clipToOutline=true
-            },LayoutParams(dp(104),dp(104)))
+            if(preview!=null)addView(preview,LayoutParams(dp(104),dp(104)))
             setOnClickListener { analysis() }
         })
         fun tile(icon:String,label:String,action:()->Unit)=column().apply {

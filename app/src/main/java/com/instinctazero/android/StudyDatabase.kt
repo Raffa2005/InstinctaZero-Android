@@ -69,7 +69,7 @@ internal class StudyDatabase(private val folder:File,private val legacy:SharedPr
         }
     }
     private fun insert(db:SQLiteDatabase,slot:String,id:Int,parent:Int,ordinal:Int,uci:String) {
-        require(id>0 && parent>=0 && id!=parent && uci.matches(Regex("[a-h][1-8][a-h][1-8][qrbn]?")))
+        require(id>0 && parent>=0 && id!=parent && uci.matches(uciPattern))
         db.execSQL("INSERT INTO moves VALUES(?,?,?,?,?)",arrayOf(slot,id,parent,ordinal,uci))
     }
     @Synchronized fun current(source:Boolean=false,requested:String?=null):String=open().use {db ->
@@ -129,12 +129,17 @@ internal class StudyDatabase(private val folder:File,private val legacy:SharedPr
                 require(request.getLong("revision")==old) {"Saved board changed in another session."}
                 if(request.optBoolean("replace"))db.execSQL("DELETE FROM moves WHERE slot=?",arrayOf(slot))
                 val branches=request.getJSONArray("branches")
+                // The next parent in a newly added PV was just inserted by us.
+                // Its existence and empty child set are known inside this transaction.
+                var newLeaf=0
                 for(i in 0 until branches.length()) {
                     val branch=branches.getJSONObject(i);val parent=branch.getInt("parent");val children=branch.getJSONArray("children")
-                    require(parent==0 || db.rawQuery("SELECT 1 FROM moves WHERE slot=? AND id=?",arrayOf(slot,parent.toString())).use {it.moveToFirst()})
+                    val fresh=parent!=0 && parent==newLeaf
+                    newLeaf=0
+                    require(parent==0 || fresh || db.rawQuery("SELECT 1 FROM moves WHERE slot=? AND id=?",arrayOf(slot,parent.toString())).use {it.moveToFirst()})
                     val wanted=(0 until children.length()).map {children.getJSONObject(it).getInt("id")}.toSet()
                     require(wanted.size==children.length())
-                    val previous=db.rawQuery("SELECT id FROM moves WHERE slot=? AND parent=?",arrayOf(slot,parent.toString())).use {rows -> buildList {while(rows.moveToNext())add(rows.getInt(0))}}
+                    val previous=if(fresh)emptyList() else db.rawQuery("SELECT id FROM moves WHERE slot=? AND parent=?",arrayOf(slot,parent.toString())).use {rows -> buildList {while(rows.moveToNext())add(rows.getInt(0))}}
                     for(id in previous)if(id !in wanted) {
                         db.execSQL("WITH RECURSIVE removed(id) AS (SELECT ? UNION ALL SELECT m.id FROM removed r JOIN moves m ON m.parent=r.id WHERE m.slot=?) DELETE FROM moves WHERE slot=? AND id IN (SELECT id FROM removed)",arrayOf(id,slot,slot))
                     }
@@ -143,7 +148,10 @@ internal class StudyDatabase(private val folder:File,private val legacy:SharedPr
                         if(id in previous) {
                             require(db.rawQuery("SELECT uci FROM moves WHERE slot=? AND id=?",arrayOf(slot,id.toString())).use {it.moveToFirst() && it.getString(0)==uci})
                             db.execSQL("UPDATE moves SET ordinal=? WHERE slot=? AND id=?",arrayOf(index,slot,id))
-                        } else insert(db,slot,id,parent,index,uci)
+                        } else {
+                            insert(db,slot,id,parent,index,uci)
+                            newLeaf=id
+                        }
                         if(child.has("fen"))db.execSQL("INSERT OR REPLACE INTO details VALUES(?,?,?,?,?)",
                             arrayOf(slot,id,RepertoireStore.position(child.getString("fen")),child.optString("san"),child.optString("note")))
                     }
@@ -159,6 +167,7 @@ internal class StudyDatabase(private val folder:File,private val legacy:SharedPr
         JSONObject().put("saved",true).put("revision",revision).toString()
     } catch(_:Exception) {JSONObject().put("saved",false).put("message","Board not saved. Keep this board open and retry; the last saved copy is unchanged.").toString()}
     companion object {
+        internal val uciPattern=Regex("[a-h][1-8][a-h][1-8][qrbn]?")
         private val migrationLock=Any()
         private val valid=Regex("(?:study|position|(?:game|board|saved|explorer|pgn|rep):[a-zA-Z0-9_:.~-]{1,180})")
         fun validSlot(slot:String)=valid.matches(slot)

@@ -65,6 +65,7 @@ try {
         const m=c.move(c.moves()[0]);pv.push(m.from+m.to+(m.promotion || ''));san.push(m.san);
       }
       window.InstinctaZero.onNativeAnalysis('mock',{event:'stockfish',data:{lines:[{white_cp:37,multipv:1,depth:12,pv,san}]}});
+      return pv;
     },length);
     await feed(12);
     await page.waitForFunction(()=>document.querySelector('.pc .pv')?.pvLine?.length===12,null,{timeout:3000});
@@ -74,7 +75,7 @@ try {
     await touch('touchStart',75);await touch('touchMove',105);await touch('touchMove',165);await touch('touchEnd');
     const slider=page.locator('#preview-pv input');
     assert.equal(await slider.inputValue(),'5');
-    await feed(32);
+    const expected=await feed(32);
     await page.waitForFunction(()=>document.querySelector('#preview-pv input').max==='32',null,{timeout:3000});
     assert.equal(await slider.inputValue(),'5');
     assert.equal(await page.evaluate(()=>window.saved.cursor.length),1);
@@ -82,6 +83,7 @@ try {
     await slider.fill('32');
     await page.locator('[data-keep]').tap();
     await page.waitForFunction(()=>window.saved.cursor.length===33,null,{timeout:1500});
+    assert.deepEqual(await page.evaluate(()=>window.saved.cursor.slice(1)),expected);
     assert.equal(await page.locator('[data-tab="engine"].selected').count(),1);
     await page.evaluate(()=>window.InstinctaZero.setAnalysisActive(false));
     assert.deepEqual(errors,[]);await page.close();console.log(model+': real local MultiPV, arrows and navigation passed');

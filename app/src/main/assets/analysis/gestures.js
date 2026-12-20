@@ -78,8 +78,9 @@
       while(p.frames.length<=index){
         const u=p.line[p.frames.length-1];
         try{
+          const number=p.chess.moveNumber();
           const m=p.chess.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]});
-          p.frames.push({fen:p.chess.fen(),last:[m.from,m.to],san:m.san});
+          p.frames.push({fen:p.chess.fen(),last:[m.from,m.to],san:m.san,from:m.from,to:m.to,promotion:m.promotion,color:m.color,number});
         }catch(_){p.line.length=index=p.frames.length-1;break;}
       }
       slider.max=p.line.length;slider.value=index;
@@ -92,9 +93,10 @@
     bar.querySelector('[data-stop]').onclick=()=>cancel();
     bar.querySelector('[data-keep]').onclick=()=>{
       if(!preview)return;
-      const moves=preview.line.slice(0,preview.index);
+      if(!preview.index || preview.frames[0].fen!==api.fen())return cancel();
+      const frames=preview.frames.slice(1,preview.index+1);
       cancel(false);
-      api.commit(moves);
+      api.commit(frames);
     };
     // WebView can deliver the touch stream without a compatibility click after
     // switching apps or scrubbing a PV. Activate only a stationary single tap on

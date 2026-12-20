@@ -18,16 +18,16 @@ class LocalStockfish {
       this.stopDeadline = setTimeout(() => {
         const next = this.pending;
         this.close();
-        if (next) this.search(this.model,next.fen,next.initialFen,next.history,next.lines,next.depth);
+        if (next) this.search(this.model,next.fen,next.initialFen,next.history,next.lines,next.depth,next.immediate);
       },350);
     }
   }
-  search(model, fen, initialFen, history, lines, depth) {
+  search(model, fen, initialFen, history, lines, depth, immediate=false) {
     if (this.model !== model) this.close();
     this.cancel();
     this.model = model;
-    this.pending = {fen, initialFen, history, lines, depth, rows:new Map()};
-    this.timer = setTimeout(() => {
+    this.pending = {fen, initialFen, history, lines, depth, immediate, rows:new Map()};
+    const launch = () => {
       try {
         if (!this.worker) {
           this.ready = false;
@@ -39,7 +39,8 @@ class LocalStockfish {
           worker.postMessage('uci');
         } else this.start();
       } catch (_) { this.fail(); }
-    }, 100);
+    };
+    if(immediate)launch();else this.timer=setTimeout(launch,100);
   }
   fail() { this.close(); this.update(null, [], 'Phone engine could not start. Check Android System WebView and retry.'); }
   start() {
