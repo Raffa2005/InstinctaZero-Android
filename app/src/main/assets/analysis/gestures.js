@@ -134,19 +134,28 @@
       }
       return !!(drag || preview);
     }
+    // Observe on the parent, before destination input consumes a legal-square touch.
+    const wrap=board.parentElement;
     let flip=null;
-    board.addEventListener('touchstart',event=>{
+    wrap.addEventListener('touchstart',event=>{
+      flip=null;
+      if(event.touches.length!==1 || !board.contains(event.target))return;
       const t=event.touches[0],r=board.getBoundingClientRect();
-      flip=event.touches.length===1 && api.flippable((t.clientX-r.left)/r.width,(t.clientY-r.top)/r.height)
-        ? {x:t.clientX,y:t.clientY,height:r.height}:null;
+      flip={id:t.identifier,x:t.clientX,y:t.clientY,bounds:r,black:api.black(),fen:api.fen()};
     },{capture:true,passive:true});
-    board.addEventListener('touchcancel',()=>{flip=null;});
-    board.addEventListener('touchend',event=>{
-      const t=event.changedTouches[0],s=flip;flip=null;
-      if(s && !event.touches.length && t.clientY-s.y>s.height*.29 && Math.abs(t.clientX-s.x)<s.height*.18){
-        event.preventDefault();
-        api.flip();
-      }
+    wrap.addEventListener('touchcancel',()=>{flip=null;},true);
+    wrap.addEventListener('touchend',event=>{
+      const s=flip,t=event.changedTouches[0];flip=null;
+      if(!s || !t || s.id!==t.identifier || event.touches.length || s.black!==api.black() || s.fen!==api.fen())return;
+      const dy=t.clientY-s.y,r=s.bounds;
+      if(dy<Math.max(58,r.height*.21) || Math.abs(t.clientX-s.x)>dy*.53)return;
+      const square=(x,y)=>{
+        const f=Math.floor((x-r.left)*8/r.width),rank=Math.floor((y-r.top)*8/r.height);
+        return f<0 || f>7 || rank<0 || rank>7?null:'abcdefgh'[s.black?7-f:f]+(s.black?rank+1:8-rank);
+      };
+      if(!api.flippable(square(s.x,s.y),square(t.clientX,t.clientY)))return;
+      event.preventDefault();event.stopPropagation();
+      api.flip();
     },{capture:true,passive:false});
     return {cancel,update,active:()=>!!preview};
   };

@@ -535,12 +535,13 @@ test('stream bursts paint once per frame without rebuilding unrelated panels', a
   const window = {InstinctaZero:{}}, document = {hidden:false};
   const ui = new Function('engine','cursor','window','document','requestAnimationFrame','cancelAnimationFrame','renderPanel','renderArrows','heading', `
     let analysisActive=true, gameLoading=false, panelView=null, tab='engine';
+    const panel={querySelector:key=>({set textContent(value){heading(key,value);}})};
     const stopFishPosition=()=>{},localFish={close(){}},editingPosition=()=>false, native=()=>null, cancelBookRequest=()=>{}, watchAnalysis=()=>{}, recoverAnalysis=()=>{}, rememberEngineInput=()=>{},
       studyContext={}, settings={nodes:1000}, coherentAnalysisSnapshot=data=>data, chess={moves:()=>['e4']};
     ${transport}${scheduler}${snapshot}${callback}
     return { resetTransport, hide:()=>{analysisActive=false;resetTransport();}, setTab:value=>{tab=value;}, menu:()=>{panelView='settings';} };
   `)(engine,cursor,window,document,fn=>{const id=++sequence;frames.set(id,fn);return id;},id=>frames.delete(id),
-    ()=>paints.push(['panel',engine.status]), lines=>paints.push(['arrows',lines[0]?.nodes]), ()=>paints.push(['heading']));
+    ()=>paints.push(['panel',engine.status]), lines=>paints.push(['arrows',lines[0]?.nodes]), (...args)=>paints.push(args.length?args:['heading']));
   const emit=(event,data)=>window.InstinctaZero.onNativeAnalysis('current',{event,data});
   const flush=()=>{for(const [id,fn] of [...frames]){frames.delete(id);fn();}};
   for(let nodes=1;nodes<=100;nodes++)emit('lc0',{lines:[{nodes}]});
@@ -554,7 +555,8 @@ test('stream bursts paint once per frame without rebuilding unrelated panels', a
     emit('lc0',{progress:{nodes:123}});flush();
     assert.deepEqual(paints,[['heading']],`${tab} is not rebuilt for engine progress`);
   }
-  ui.setTab('info');paints.length=0;emit('lc0',{progress:{nodes:456}});flush();assert.deepEqual(paints,[['panel','done']]);
+  ui.setTab('info');paints.length=0;emit('lc0',{progress:{nodes:456}});flush();
+  assert.deepEqual(paints,[['heading'],['[data-engine-status]','Leela · done']],'leave PGN and share buttons attached');
   ui.menu();paints.length=0;emit('lc0',{progress:{nodes:789}});flush();assert.deepEqual(paints,[['heading']]);
   emit('lc0',{lines:[{nodes:2000}]});ui.resetTransport();assert.equal(frames.size,0,'navigation cancels queued paints');
   engine.requestId='current';emit('lc0',{lines:[{nodes:3000}]});document.hidden=true;paints.length=0;flush();assert.equal(paints.length,0);

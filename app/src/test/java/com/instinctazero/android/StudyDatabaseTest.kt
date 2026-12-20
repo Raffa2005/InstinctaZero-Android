@@ -23,6 +23,27 @@ class StudyDatabaseTest {
         .put("initialFen",RepertoireStore.START_POSITION+" 0 1").put("cursor",JSONArray())
     private fun patch(revision:Long,vararg branches:JSONObject)=JSONObject().put("revision",revision).put("meta",meta()).put("branches",JSONArray(branches.toList())).toString()
     private fun branch(parent:Int,vararg children:Pair<Int,String>)=JSONObject().put("parent",parent).put("children",JSONArray(children.map {JSONObject().put("id",it.first).put("u",it.second)}))
+    @Test fun historyKeepsExplicitSavesButOnlyListsBranchedGames() {
+        val dir=directory()
+        val db=StudyDatabase(dir,prefs(dir))
+        val shelf=StudyShelf(db,RepertoireStore(app))
+        val slot="explorer:masters:Test1234"
+        fun history()=shelf.run(JSONObject().put("action","library").put("section","history")).getJSONArray("boards")
+        fun save(rev:Long,row:JSONObject) {
+            val delta=JSONObject(patch(rev,row)).put("meta",meta().put("workspace",slot))
+            assertTrue(JSONObject(db.save(delta.toString())).getBoolean("saved"))
+        }
+        save(0,branch(0,1 to "e2e4"))
+        assertEquals(0,history().length())
+        shelf.run(JSONObject().put("action","save").put("slot",slot).put("name","Saved"))
+        save(1,branch(0,1 to "e2e4",2 to "d2d4"))
+        assertEquals(2,history().length())
+        save(2,branch(0,1 to "e2e4"))
+        assertEquals(1,history().length())
+        assertTrue(history().getJSONObject(0).getBoolean("pinned"))
+        assertEquals(1,JSONObject(db.current(requested=slot)).getJSONArray("nodes").length())
+    }
+
     @Test fun eachGameKeepsItsOwnAnalysisAndCursorAfterRestart() {
         val dir=directory()
         val db=StudyDatabase(dir,prefs(dir))

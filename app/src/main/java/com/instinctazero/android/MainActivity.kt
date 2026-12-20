@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
     private val navigation = ShellNavigation()
     private val pairingCode = PairingCodeBuffer()
     private var webPageLoaded = false
+    private var pendingFresh = false
     private var pendingRepertoires = false
     private var pendingBoardEditor = false
     private var pendingRepertoireId: String? = null
@@ -327,6 +328,7 @@ class MainActivity : ComponentActivity() {
         nativeBridge.refreshSession()
     }
 
+    private var lastViewedGame: String? = null
     private var listIndex = 0
     private var listTop = 0
     private var gameList: ListView? = null
@@ -412,6 +414,18 @@ class MainActivity : ComponentActivity() {
         if (!archiveRefreshedThisSession || android.os.SystemClock.elapsedRealtime()-lastGamesRefresh>30_000) refreshArchive()
     }
 
+    private fun showFreshBoard() {
+        pendingFresh=true
+        showAnalysisScreen()
+        if(webPageLoaded)openFreshBoard()
+    }
+
+    private fun openFreshBoard() {
+        pendingFresh=false
+        webView.evaluateJavascript("window.InstinctaZero.freshBoard();void 0;",null)
+        setAnalysisActive(true)
+    }
+
     private fun showAnalysisScreen() {
         if(navigation.screen==ShellScreen.GAMES){
             listIndex=gameList?.firstVisiblePosition ?: 0
@@ -422,7 +436,7 @@ class MainActivity : ComponentActivity() {
         archiveLoading = false
         nativeLayer.visibility = View.GONE
         webView.visibility = if(privacyRefreshPending) View.INVISIBLE else View.VISIBLE
-        if (webPageLoaded && pendingArchivedGame == null && !pendingBoardEditor) setAnalysisActive(true)
+        if (webPageLoaded && pendingArchivedGame == null && !pendingBoardEditor && !pendingFresh && !pendingRepertoires) setAnalysisActive(true)
     }
 
     private fun showRepertoires(id: String? = null) {
@@ -611,7 +625,6 @@ class MainActivity : ComponentActivity() {
     private fun renderNativeScreen() {
         rememberPrivateAccounts(JSONObject(nativeBridge.getConnectionState()))
         if (navigation.screen != ShellScreen.GAMES) archiveAdapter = null
-        homeBoard = null
         nativeLayer.removeAllViews()
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -669,32 +682,18 @@ class MainActivity : ComponentActivity() {
                 home -> { navigation.openDrawer(); renderNativeScreen() }
                 else -> handleShellBack()
             }
-        }, gamesBoard = if (navigation.screen == ShellScreen.GAMES) ::showAnalysisScreen else null)
+        }, gamesBoard = if (navigation.screen == ShellScreen.GAMES) ::showFreshBoard else null)
     }
 
     private fun openGames() {
         if (nativeBridge.isPaired()) showGamesScreen() else showProfileScreen()
     }
 
-    private var homeBoard: GameThumbnailView? = null
-    private fun updateHomePosition() {
-        val board = homeBoard ?: return
-        if (!webPageLoaded || navigation.screen != ShellScreen.HOME) return
-        webView.evaluateJavascript("window.InstinctaZero?.resumePosition?.()") { raw ->
-            if (isDestroyed || homeBoard !== board || navigation.screen != ShellScreen.HOME) return@evaluateJavascript
-            val position = runCatching { JSONObject(raw) }.getOrNull() ?: return@evaluateJavascript
-            board.setPosition(position.optString("fen"), position.optString("orientation"))
-            board.visibility = View.VISIBLE
-        }
-    }
-
     private fun homeContent(): View {
-        val preview = GameThumbnailView(this, "", "white").apply { visibility = View.INVISIBLE }
-        homeBoard = preview
-        updateHomePosition()
-        return ui.home(nativeBridge.isPaired(), connectionSummary(), ::showAnalysisScreen,
+        val preview = GameThumbnailView(this, "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "white")
+        return ui.home(nativeBridge.isPaired(), connectionSummary(), ::showFreshBoard,
             ::openGames, { showLibrary("books") }, {showLibrary()}, ::showProfileScreen,
-            ::showBoardEditor, preview)
+            ::showBoardEditor, preview) { showLibrary("history") }
     }
 
     private fun drawerOverlay() = FrameLayout(this).apply {
@@ -706,10 +705,11 @@ class MainActivity : ComponentActivity() {
             setPadding(12.dp, 24.dp, 12.dp, 12.dp)
             addView(ui.title("InstinctaZero", 19f).apply { setPadding(14.dp, 8.dp, 0, 20.dp) })
             addView(ui.group(ui.row("\uf015", "Home", action = ::showHomeScreen),
-                ui.row("\uf201", "Analysis board", action = ::showAnalysisScreen),
+                ui.row("\uf201", "Analysis board", action = ::showFreshBoard),
                 ui.row("\uf044", "Board editor", action = ::showBoardEditor),
                 ui.row("\uf009", "Games", action = ::openGames)))
-            addView(ui.group(ui.row("\uf15c", "PGNs & analyses") { showLibrary() },
+            addView(ui.group(ui.row("\uf15c", "PGN files") { showLibrary() },
+                ui.row("\uf1da", "History") { showLibrary("history") },
                 ui.row("\uf02d", "Repertoire library") { showLibrary("books") },
                 ui.row("\uf279", "Repertoire board") { showRepertoires() }))
             addView(ui.group(ui.row("\uf108", "Account / PC", action = ::showProfileScreen)))
@@ -882,11 +882,12 @@ class MainActivity : ComponentActivity() {
             analysisView.visibility = if (game.optBoolean("analyzable")) View.GONE else View.VISIBLE
             analysisView.text = privacy.message(game.optString("analysis_block_reason").ifBlank { "Analysis unavailable" },
                 "Analysis unavailable for this game")
-            background = ui.feedback(if (position % 2 == 0) 0xff34332f.toInt() else 0xff31312f.toInt(), 14)
+            background = ui.feedback(if (lastViewedGame==game.optString("id")) 0xff514a37.toInt() else if (position % 2 == 0) 0xff34332f.toInt() else 0xff31312f.toInt(), 14)
             isClickable = game.optBoolean("analyzable")
             isFocusable = isClickable
             alpha = if (isClickable) 1f else .68f
             setOnClickListener(if (isClickable) View.OnClickListener {
+                lastViewedGame = game.optString("id")
                 archiveMessage = "Loading game…"
                 nativeBridge.loadArchivedGame(game.optString("id"))
             } else null)
@@ -1170,12 +1171,12 @@ class MainActivity : ComponentActivity() {
         override fun onPageFinished(view: WebView, url: String) {
             if (AnalysisWebPolicy.isAllowedMainFrameUrl(url)) {
                 webPageLoaded = true
-                updateHomePosition()
                 renderedPrivacy = ""
                 refreshPrivacyDisplay()
-                setAnalysisActive(navigation.screen == ShellScreen.ANALYSIS && pendingArchivedGame == null && !pendingBoardEditor)
+                setAnalysisActive(navigation.screen == ShellScreen.ANALYSIS && pendingArchivedGame == null && !pendingBoardEditor && !pendingFresh && !pendingRepertoires)
                 deliverPendingArchivedGame()
                 deliverLibrary()
+                if (pendingFresh) openFreshBoard()
                 if (pendingRepertoires) openRepertoirePage()
                 if (pendingBoardEditor) openBoardEditorPage()
             }
@@ -1748,6 +1749,11 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
             val request = parseStudyRequest(requestJson, id, "explorer")
             if (request == null) calls.remove(id, pending) else requestExplorerOnWorker(id, pending, request)
         }
+    }
+
+    @JavascriptInterface
+    fun goHome() {
+        activity.runOnUiThread { activity.showHomeScreen() }
     }
 
     @JavascriptInterface

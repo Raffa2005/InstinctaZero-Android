@@ -25,6 +25,15 @@
     const visible = () => results.filter(rep => !focus() || rep.id === focus());
     const markerEnabled = () => settings._bookMarker !== false;
     function save() { native()?.saveRepertoireSettings?.(JSON.stringify(settings)); }
+    // Position membership, not the move order, determines whether the book changes.
+    // Keep source edge classifications intact, including informational coverage.
+    function arrival(rep){
+      const kind=rep.arrival;
+      if(rep.from_theory && kind==='transposition')return 'theory';
+      if(rep.from_theory && kind==='info-transposition')return 'information';
+      if(rep.from_theory===false && kind==='theory')return 'transposition';
+      return kind;
+    }
     function updateMarker() {
       const fen=api.context().fen,ids=selected();
       const facts=ids.map(id=>markerCache.get(id+'\n'+fen)).filter(Boolean);
@@ -36,7 +45,7 @@
       api.marker?.(markerEnabled() && api.hasMoves() && kind ? kind : '', facts.length===ids.length && active.length>0 && active.every(rep=>rep.end_of_line));
     }
     function rememberMarkers(data,edge=incoming(api.context())) {
-      for(const rep of data)if(rep.arrival!=null && edge)arrivals.set(rep.id+'|'+edge,rep.arrival);
+      for(const rep of data)if(rep.arrival!=null && edge)arrivals.set(rep.id+'|'+edge,arrival(rep));
       while(arrivals.size>2048)arrivals.delete(arrivals.keys().next().value);
       for(const rep of data)if(rep.fen && typeof rep.theory==='boolean'){
         const key=rep.id+'\n'+rep.fen;markerCache.delete(key);markerCache.set(key,{theory:rep.theory,end_of_line:!!rep.end_of_line});
@@ -90,7 +99,7 @@
         const next = {...context, history:[...context.history,uci]};
         const projected = data.map(rep => {
           const child = (rep.moves || []).find(move => move.uci === uci);
-          if (child?.position) { rememberMarkers([{...child.position,id:rep.id,arrival:child.arrival}],uci+'|'+context.fen);return {...child.position,id:rep.id,arrival:child.arrival,name:rep.name,side:rep.side,moves:[],pending:true}; }
+          if (child?.position) { rememberMarkers([{...child.position,id:rep.id,from_theory:rep.theory,arrival:child.arrival}],uci+'|'+context.fen);return {...child.position,id:rep.id,from_theory:rep.theory,arrival:child.arrival,name:rep.name,side:rep.side,moves:[],pending:true}; }
           return {id:rep.id, name:rep.name, side:rep.side, theory:!!child?.theory,
             alternative:!!child?.alternative, kind:child?.kind || 'unknown',
             deviation:child?.deviation ?? (rep.deviation || next.history.length),
@@ -154,8 +163,10 @@
       });
     }
     const button = (action, text, extra = '') => '<button class="rep-button" data-rep-action="' + action + '" ' + extra + '>' + text + '</button>';
-    function badge(move) {
-      return (move.transposition?'<span class="rep-route" aria-label="Transposition"></span>':'')+classification(move);
+    function badge(move,entries) {
+      const continues=entries.some(e=>e.rep.theory && e.move.position?.theory);
+      const enters=entries.some(e=>e.move.position?.theory && e.move.arrival==='theory');
+      return (!continues && (move.transposition || enters)?'<span class="rep-route" aria-label="Transposition"></span>':'')+classification(move);
     }
     function classification(move) {
       if(move.recommendation==='main' || move.recommendation==='unassigned' || move.recommendation==='reply')return '';
@@ -164,10 +175,10 @@
       return text ? '<span class="rep-badge ' + (move.theory ? 'optional' : 'info') + '">' + escape(text) + '</span>' : '';
     }
     function status(rep) {
-      if(rep.arrival==='info-transposition')return 'Informational · transposes';
-      if(rep.arrival==='transposition')return 'Transposition';
-      if(rep.arrival==='refutation')return 'Refutation';
-      if(rep.arrival==='information')return 'Informational';
+      if(arrival(rep)==='info-transposition')return 'Informational · transposes';
+      if(arrival(rep)==='transposition')return 'Transposition';
+      if(arrival(rep)==='refutation')return 'Refutation';
+      if(arrival(rep)==='information')return 'Informational';
       if (rep.theory) return rep.alternative ? 'In repertoire · optional line' : 'In repertoire';
       if (rep.deviation) {
         const root = api.root().split(' '), firstWhite = root[1] === 'w', white = rep.deviation % 2 ? firstWhite : !firstWhite;
@@ -291,11 +302,11 @@
       const moves = rows();
       if(visible().some(rep=>(rep.moves || []).some(move=>move.recommendation==='unassigned')))content+='<p class="rep-hint">No main recommendation selected.</p>';
       for (const row of moves) {
-        content += '<div class="rep-move"><button data-rep-play="' + escape(row.uci) + '"><b>' + escape(row.best.move.san) + '</b>' + badge(row.best.move) + '</button>' +
+        content += '<div class="rep-move"><button data-rep-play="' + escape(row.uci) + '"><b>' + escape(row.best.move.san) + '</b>' + badge(row.best.move,row.entries) + '</button>' +
           (row.comments.length ? '<button class="rep-comment-toggle fa" data-rep-comment="' + escape(row.uci) + '" aria-label="Comments on ' + escape(row.best.move.san) + '" aria-expanded="' + (expanded === row.uci) + '">&#xf075;</button>' : '') +
           '<button class="rep-adjust fa" data-rep-edit="' + escape(row.uci) + '" aria-label="Adjust ' + escape(row.best.move.san) + '">&#xf1de;</button></div>';
         if (expanded === row.uci) content += '<div class="rep-comments">' + commentsHtml(row.comments) + commentActions(row.entries) + '</div>';
-        if (expanded === 'edit:' + row.uci) content += '<div class="rep-edit-sources">' + row.entries.map(({rep,move}) => '<button class="rep-button" data-rep-source="' + escape(rep.id + ':' + move.uci) + '">' + escape(rep.name) + ' ' + badge(move) + '</button>').join('') + '</div>';
+        if (expanded === 'edit:' + row.uci) content += '<div class="rep-edit-sources">' + row.entries.map(({rep,move}) => '<button class="rep-button" data-rep-source="' + escape(rep.id + ':' + move.uci) + '">' + escape(rep.name) + ' ' + badge(move,[{rep,move}]) + '</button>').join('') + '</div>';
       }
       if(routes.length)content+='<div class="rep-routes">'+routes.map(m=>'<button data-rep-play="'+escape(m.uci)+'" aria-label="Possible transposition after '+escape(m.san)+' '+escape(m.reply)+'"><span class="rep-route"></span> '+escape(m.san)+' · '+escape(m.reply)+'</button>').join('')+'</div>';
       const extendable = visible().filter(rep => rep.can_add);
@@ -407,6 +418,7 @@
       beginGame:() => { suspended = true; stopLookup(); results = []; error = ''; expanded = ''; adjusting = commentEditor = null; addedMessage = ''; addedTo = ''; updateMarker(); },
       hasEditorFocus:() => !!commentEditor && !!document.activeElement?.matches?.('[data-rep-comment-input]'),
       beginSettings:() => { adjusting = null; commentEditor = null; help = false; },
+      side:id=>catalog.find(r=>r.id===id)?.side,
       openLibrary:id => { api.tab(); if(id) loadCatalog(false,id); }, isLibrary:() => false, back:() => {
         if(commentEditor)commentEditor=null;
         else if(adjusting?.confirmDelete)adjusting.confirmDelete=false;

@@ -52,14 +52,24 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
         db.execSQL("INSERT INTO shelf VALUES(?,?,?,1)",arrayOf(key,System.currentTimeMillis(),label))
         JSONObject().put("slot",key)
     }
-    private fun library()=studies.open().use { db ->
+    // Never discard a game workspace or a course chapter to tidy the recent list.
+    // Imported trees can contain sidelines before the user has made a single edit.
+    private val historySlots = """
+        SELECT s.slot FROM shelf s WHERE s.stamp>=0 AND (s.pinned=1 OR (
+          EXISTS (SELECT 1 FROM moves m WHERE m.slot=s.slot AND m.ordinal>0)
+          AND ((s.slot NOT GLOB 'pgn:*' AND s.slot NOT GLOB 'rep:*') OR
+            EXISTS (SELECT 1 FROM details d WHERE d.slot=s.slot AND d.notes='{"personal":true}'))
+        ))
+    """.trimIndent()
+
+    private fun library(section:String)=studies.open().use { db ->
         val files=JSONArray()
-        db.rawQuery("SELECT id,name,chapters,rep FROM courses ORDER BY rowid DESC",null).use { r ->
+        if(section!="history" && section!="books")db.rawQuery("SELECT id,name,chapters,rep FROM courses ORDER BY rowid DESC",null).use { r ->
             while(r.moveToNext())files.put(JSONObject().put("file",r.getString(0)).put("name",r.getString(1))
                 .put("count",r.getInt(2)).put("rep",r.getString(3)))
         }
         val boards=JSONArray()
-        db.rawQuery("SELECT b.slot,b.metadata,s.pinned FROM shelf s JOIN boards b ON b.slot=s.slot WHERE s.stamp>=0 ORDER BY s.pinned DESC,s.stamp DESC",null).use { r ->
+        if(section=="history" || section.isEmpty())db.rawQuery("SELECT b.slot,b.metadata,s.pinned FROM shelf s JOIN boards b ON b.slot=s.slot WHERE s.slot IN ($historySlots) ORDER BY s.pinned DESC,s.stamp DESC",null).use { r ->
             var recent=0
             while(r.moveToNext()){
                 if(r.getInt(2)==0 && ++recent>32)break
@@ -70,7 +80,9 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
                     .put("fen",m.optString("previewFen").ifEmpty { preview(db,r.getString(0),m) }))
             }
         }
-        JSONObject().put("files",files).put("boards",boards).put("books",books.catalog().getJSONArray("repertoires"))
+        JSONObject().put("files",files).put("boards",boards).also {
+            if(section!="history" && section!="link")it.put("books",books.catalog().getJSONArray("repertoires"))
+        }
     }
     private fun preview(db:SQLiteDatabase,slot:String,meta:JSONObject):String {
         var fen=meta.getString("initialFen")
@@ -282,7 +294,7 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
         }
         if(analyses || fileId.isNotBlank())studies.open().use { db ->
             val best=mutableMapOf<String,JSONObject>()
-            val scope=if(analyses)"slot NOT GLOB 'pgn:*' AND slot NOT GLOB 'rep:*'" else "slot GLOB ?"
+            val scope=if(analyses)"slot IN ($historySlots)" else "slot GLOB ?"
             val args=if(analyses)emptyArray<String>() else arrayOf("pgn:$fileId:*")
             val filter=if(approximate)"" else " AND fen=?"
             db.rawQuery("SELECT slot,fen,id FROM details WHERE $scope$filter",if(approximate)args else args+wanted).use { r ->
@@ -290,7 +302,7 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
                     val diff=distance(r.getString(1))
                     if(diff>6)continue
                     val key=r.getString(0)
-                    if(key.startsWith("rep:") || diff>=(best[key]?.optInt("distance") ?: 100))continue
+                    if(diff>=(best[key]?.optInt("distance") ?: 100))continue
                     best[key]=JSONObject().put("slot",key).put("target",r.getString(1)).put("node",r.getInt(2)).put("distance",diff)
                 }
             }
@@ -390,7 +402,7 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
         val rep=q.optString("rep")
         require(slot.isEmpty() || StudyDatabase.validSlot(slot))
         return when(q.getString("action")){
-            "library" -> library()
+            "library" -> library(q.optString("section"))
             "close" -> write { db ->
                 db.execSQL("UPDATE shelf SET stamp=-1 WHERE slot=? AND pinned=0",arrayOf(slot))
                 JSONObject().put("closed",true)

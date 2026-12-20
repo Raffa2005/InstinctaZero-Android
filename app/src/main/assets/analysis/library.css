@@ -1,7 +1,7 @@
 #library[hidden],#chapter-nav[hidden],#preview-pv[hidden]{display:none}
 #library{position:fixed;inset:0;display:flex;flex-direction:column;background:#2b2b2b;color:#efeee8;z-index:90;font:15px Noto}
 #library header{display:flex;gap:6px;align-items:center;background:#222;height:56px;padding-right:14px}
-#library header strong{font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#library header strong{flex:1;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #library main{flex:1;overflow:auto;padding:12px 14px 28px}
 #library button,#library input,.sample-game,#preview-pv button{appearance:none;display:block;width:100%;margin:0 0 6px;text-align:left;background:#363633;color:#eee;font:inherit;border:0;border-radius:14px;min-height:48px;padding:10px 14px}
 #library input{background:#242421;user-select:text;-webkit-user-select:text}
@@ -10,7 +10,7 @@
 #library h3{margin:18px 4px 10px;font-size:15px}
 #library p{margin:4px 4px 12px;color:#ccc;font-size:14px}
 #library p:empty{display:none}
-#library .shelf-row{display:flex;align-items:center;gap:14px;min-height:58px}
+#library .shelf-row{background:none;border-bottom:1px solid #444;border-radius:0;margin:0;padding:12px 4px;display:flex;align-items:center;gap:14px;min-height:58px}
 #library .shelf-row span:nth-child(2){flex:1;overflow-wrap:anywhere}
 #library small{display:block;color:#b9b6ae;margin-top:3px}
 #library .fa{color:#d0b779;font-size:17px;width:20px;text-align:center}
@@ -19,12 +19,18 @@
 #library .shelf-actions button{text-align:center;background:#46443c;color:#edd49a}
 #chapter-nav{display:flex;align-items:center;flex:none;font-size:12px;color:#d4be86}
 #chapter-nav button:disabled{opacity:.35}
-.sample-game{display:flex;gap:7px;align-items:center;padding:8px 9px;border-bottom:1px solid #2b2b2b;background:transparent;color:#d3d3d3;border-radius:0;margin:0;font:14px Noto;min-height:44px}
-.sample-game:active,.sample-game:disabled{background:#3b93da;color:white}
-.sample-game.win b{color:#9bc987}.sample-game.loss b{color:#ef907e}.sample-game:active b{color:white}
-.sample-game span{flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.sample-game small{color:#bbb}
-.sample-game b{color:#ddc992}
+.game-group h3{margin:0;padding:7px 10px;background:#202020;color:#eee;font-size:14px;font-weight:400}
+.sample-game{display:flex;gap:12px;align-items:center;padding:8px 10px;background:#2c2c2c;color:#eee;border-radius:0;margin:0;font:14px Noto}
+.sample-game:nth-of-type(even){background:#292929}
+.sample-game.visited{box-shadow:inset 3px 0 #d9bf80;background:#453f33}
+.sample-game:active,.sample-game:disabled{background:#53504a}
+.sample-game .players{flex:1;min-width:0}
+.sample-game .players span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.55}
+.sample-game small{display:inline-block;width:3em;font:inherit;color:#ddd;font-variant-numeric:tabular-nums}
+.sample-game time{font-size:13px;width:4.2em;color:#ccc;text-align:right}
+.sample-game b{min-width:48px;text-align:center;padding:6px 0;border-radius:6px;background:#a0a0a0;color:white;font-weight:400}
+.sample-game b.white{background:#ddd;color:#111}
+.sample-game b.black{background:#050505;color:white}
 #preview-pv{display:flex;flex:none;gap:5px;align-items:center;background:#242422;font-size:12px;padding:4px}
 #preview-pv input{flex:1;min-width:40px;accent-color:#c4af75}
 #preview-pv output{white-space:nowrap;color:#ddd;min-width:58px}
@@ -77,6 +83,34 @@
 #library .mini-board{display:block;width:100%;aspect-ratio:1;position:relative;background:url(brown.svg) center/cover;border-radius:6px;overflow:hidden}
 #library .mini-square{position:absolute;width:12.5%;height:12.5%;background:center/contain no-repeat}
 #library .mini-square.last{background-color:#cddd366b}
+#library [aria-current=true],#library .saved-tile[aria-current=true]{background:#494333;box-shadow:inset 3px 0 #d3bb80;padding-left:10px}
+#library .position-tools{flex:1}
+#library .position-tools button,#library .search-options summary{padding:10px 6px;background:none;color:#ccc;margin:0}
+#library .position-tools button:first-child{color:#e6cf93}
+#library .search-options{border-bottom:1px solid #474747;margin-bottom:8px}
+#library .search-options summary{font-size:14px}
+#library button[aria-pressed=false]{background:#393938;color:#ccc}
+#library button[aria-pressed=true]{box-shadow:inset 0 0 0 1px #c2aa6d}
+#library .move-setup{position:absolute;inset:0;z-index:2;background:#2b2b2b;overflow:auto}
+#library .move-setup [hidden],#library .move-setup[hidden]{display:none}
+#library .move-setup .board{width:min(100vw,100vh - 284px);height:min(100vw,100vh - 284px);margin:auto}
+#library .move-setup p{white-space:nowrap;text-align:center;overflow:auto;margin:14px 10px}
+#library .move-setup>button,#library .move-setup .shelf-actions{width:93%;margin:4px auto;text-align:center}
+#library .move-setup button:disabled{opacity:.45}
+.top .home-button{height:100%;min-width:44px;background:transparent;color:#ccc;font-size:18px;border:0}
+.top .home-button:active{color:#edd49a}
+.position-info dl,.position-info [data-share]{grid-column:1/-1}
+.position-info dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 14px;font-size:14px}
+.position-info dt{max-width:30vw;color:#bbb}
+.position-info dt,.position-info dd{margin:0;overflow-wrap:anywhere}
+.pgn-dialog{border:0;border-radius:18px;padding:0;width:min(86vw,340px);background:#333;color:#eee;font:16px Noto}
+.pgn-dialog::backdrop{background:#0009}
+.pgn-dialog>div{padding:20px}
+.pgn-dialog p:empty{display:none}
+.pgn-dialog p{font-size:14px;color:#ddd}
+.pgn-dialog button{display:block;width:100%;text-align:left;padding:14px 0;background:none;color:#eee;border:0;border-bottom:1px solid #484848;font:inherit}
+.pgn-dialog button:last-child{border:0;text-align:right;color:#e3c88a;padding-bottom:0}
+.pgn-dialog button:active{background:#454441}
 #library .boards-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(136px,45%),1fr));gap:16px 13px}
 #library .saved-card{position:relative;min-width:0}
 #library .saved-tile{background:transparent;padding:0;margin:0}

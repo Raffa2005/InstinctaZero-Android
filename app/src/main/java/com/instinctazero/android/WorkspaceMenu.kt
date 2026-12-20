@@ -130,7 +130,7 @@ internal class WorkspaceMenu(private val context: Context) {
 
     fun home(paired: Boolean, connection: String, analysis: () -> Unit, games: () -> Unit,
              library: () -> Unit, files: () -> Unit, profile: () -> Unit, editor: () -> Unit,
-             preview: GameThumbnailView? = null): View = scroll(column().apply {
+             preview: GameThumbnailView? = null, history: () -> Unit): View = scroll(column().apply {
         setPadding(dp(16),dp(18),dp(16),dp(18))
         addView(strip().apply {
             isFocusable=true
@@ -164,9 +164,17 @@ internal class WorkspaceMenu(private val context: Context) {
             addView(b,LayoutParams(0,MATCH_PARENT,1f))
         }
         addView(pair(tile("\uf044","Board editor",editor),tile("\uf009","Games",games)))
-        addView(pair(tile("\uf15c","PGNs & analyses",files),tile("\uf02d","Repertoires",library)))
-        addView(strip().apply {
-            minimumHeight=dp(60);gravity=Gravity.CENTER
+        addView(pair(tile("\uf15c","PGN files",files),tile("\uf02d","Repertoires",library)))
+        addView(pair(strip().apply {
+            minimumHeight=dp(54);gravity=Gravity.CENTER
+            background=feedback()
+            contentDescription="History"
+            isFocusable=true
+            addView(glyph("\uf1da",16f),LayoutParams(dp(30),dp(32)))
+            addView(text("History",14f,true))
+            setOnClickListener { history() }
+        },strip().apply {
+            minimumHeight=dp(54);gravity=Gravity.CENTER
             background=feedback()
             isFocusable=true
             contentDescription="Account / PC. $connection"
@@ -174,6 +182,6 @@ internal class WorkspaceMenu(private val context: Context) {
             addView(text("Account / PC",14f,true))
             if(paired)addView(text("  •",15f).apply {setTextColor(gold)})
             setOnClickListener { profile() }
-        })
+        }))
     })
 }

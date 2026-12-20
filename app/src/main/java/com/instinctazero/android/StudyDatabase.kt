@@ -17,6 +17,7 @@ internal class StudyDatabase(private val folder:File,private val legacy:SharedPr
         execSQL("CREATE TABLE IF NOT EXISTS boards(slot TEXT PRIMARY KEY,metadata TEXT NOT NULL,revision INTEGER NOT NULL)")
         execSQL("CREATE TABLE IF NOT EXISTS moves(slot TEXT,id INTEGER,parent INTEGER,ordinal INTEGER,uci TEXT,PRIMARY KEY(slot,id))")
         execSQL("CREATE INDEX IF NOT EXISTS moves_parent ON moves(slot,parent)")
+        execSQL("CREATE INDEX IF NOT EXISTS moves_sidelines ON moves(slot) WHERE ordinal>0")
         execSQL("CREATE TABLE IF NOT EXISTS active(slot TEXT)")
         execSQL("CREATE TABLE IF NOT EXISTS details(slot TEXT,id INTEGER,fen TEXT,san TEXT,notes TEXT,PRIMARY KEY(slot,id))")
         execSQL("CREATE INDEX IF NOT EXISTS detail_positions ON details(fen,slot)")
