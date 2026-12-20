@@ -54,6 +54,7 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
             val match=previous ?: legacyMatch(name,temp)
             if(match!=null)return write { db ->
                 db.execSQL("INSERT OR IGNORE INTO course_sources VALUES(?,?)",arrayOf(key,match))
+                db.delete("closed_courses","file=?",arrayOf(match))
                 db.rawQuery("SELECT name,chapters,rep FROM courses WHERE id=?",arrayOf(match)).use {
                     check(it.moveToFirst())
                     JSONObject().put("file",match).put("name",it.getString(0)).put("count",it.getInt(1))
@@ -138,9 +139,9 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
 
     private fun library(section:String)=studies.open().use { db ->
         val files=JSONArray()
-        if(section!="history")db.rawQuery("SELECT id,name,chapters,rep FROM courses ORDER BY rowid DESC",null).use { r ->
+        if(section!="history")db.rawQuery("SELECT id,name,chapters,rep,id IN (SELECT file FROM closed_courses) FROM courses ORDER BY rowid DESC",null).use { r ->
             while(r.moveToNext())files.put(JSONObject().put("file",r.getString(0)).put("name",r.getString(1))
-                .put("count",r.getInt(2)).put("rep",r.getString(3)))
+                .put("count",r.getInt(2)).put("rep",r.getString(3)).put("closed",r.getInt(4)!=0))
         }
         val boards=JSONArray()
         if(section=="history" || section.isEmpty())db.rawQuery("SELECT b.slot,b.metadata,s.pinned FROM shelf s JOIN boards b ON b.slot=s.slot WHERE s.slot IN ($historySlots) ORDER BY s.pinned DESC,s.stamp DESC",null).use { r ->
@@ -498,6 +499,12 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
             "rename" -> {
                 require(rep.isNotBlank())
                 books.saveRepertoire(JSONObject().put("id",rep).put("name",q.getString("name")))
+            }
+            // Visibility belongs to the individual import, not its name, source file or repertoire.
+            "file_visibility" -> write { db ->
+                if(q.getBoolean("closed"))db.execSQL("INSERT OR IGNORE INTO closed_courses SELECT id FROM courses WHERE id=?",arrayOf(file))
+                else db.delete("closed_courses","file=?",arrayOf(file))
+                JSONObject().put("closed",q.getBoolean("closed"))
             }
             "close" -> write { db ->
                 db.execSQL("UPDATE shelf SET stamp=-1 WHERE slot=? AND pinned=0",arrayOf(slot))

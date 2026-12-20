@@ -155,3 +155,47 @@
 #library .saved-tile>span:last-child{display:block;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;padding-right:32px;line-height:42px}
 #library .dismiss-board{position:absolute;bottom:0;right:-5px;color:#c9c4bb;background:transparent;font-size:24px;min-height:42px;width:40px;padding:0;margin:0;text-align:center}
 #library button.danger{color:#f1a697}
+#library .file-row{display:flex;align-items:center;border-bottom:1px solid #444}
+#library .file-row .shelf-row{flex:1;min-width:0;border-bottom:0}
+#library .file-row .shelf-row .fa:last-child{display:none}
+#library .close-file{width:46px;color:#c1bdb5;font:23px Noto;background:none;margin:0;padding:0;text-align:center}
+#library .close-file:active{background:#47433a}
+#library .closed-files summary{color:#c6c2b9;padding:16px 6px}
+#library .closed-files .shelf-row .fa:last-child{display:none}
+#library .closed-files .shelf-row{color:#d1cec6}
+.paste-area{display:grid;place-items:center;min-height:100%;padding:10px}
+.paste-area button{display:flex;align-items:center;gap:12px;padding:14px 22px;border:0;border-radius:18px;background:#4b4537;color:#efdbad;font:16px Noto}
+.paste-area .fa{font-size:19px;color:#dac080}
+.paste-area button:active{background:#5e543d}
+.board-menu{display:grid;grid-template-rows:minmax(96px,175px) 44px;gap:8px;align-content:safe center;height:100%;padding:10px 12px;color:#eee}
+.board-tools,.board-shortcuts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.board-menu button{display:flex;align-items:center;justify-content:center;gap:6px;flex-direction:column;border:0;border-radius:16px;background:#40403e;color:inherit;font:13px/1.2 Noto;padding:6px 2px;min-height:44px}
+.board-tools .fa{font-size:20px;color:#d4b87b}
+.board-tools [data-shelf=save]{background:#4b4538}
+.board-tools [data-shelf=save] .fa{color:#e3c484}
+.board-shortcuts{display:flex;border-radius:16px;background:#30302f;gap:0}
+.board-shortcuts button{flex:1;min-height:44px;background:transparent;color:#ddd;font-size:17px}
+.board-shortcuts [data-delete]{color:#e6ad9e}
+.board-menu button:active{background:#514c40}
+.board-menu button:disabled{opacity:.35}
+@media (max-height:calc(100vw + 330px)){
+  .board-menu{padding:5px 10px;gap:5px;grid-template-rows:minmax(92px,140px) 44px}
+  .board-tools{gap:4px 6px}
+  .board-tools button{border-radius:13px;font-size:12px;padding:3px 1px;gap:3px}
+  .board-tools .fa{font-size:17px}
+}
+.actions button.tools-open{color:#ddbf7e;background:#363636}
+.tabs [data-tab]{position:relative}
+.tabs [data-tab].selected{border-bottom-color:transparent}
+.tabs [data-tab].selected i{position:absolute;inset:auto 0 -2px;height:2px;background:#c4a86f;pointer-events:none}
+.tabs .panel-tab:not([hidden])~[data-tab] i{display:none}
+@media (prefers-reduced-motion:no-preference){
+  @keyframes pop-in{from{transform:translateY(12px) scale(.976);opacity:.2}to{transform:translateY(0) scale(1);opacity:1}}
+  @keyframes dim-in{from{background:transparent}to{background:#0009}}
+  .pgn-dialog[open]{animation:pop-in 235ms cubic-bezier(.2,0,0,1)}
+  .pgn-dialog[open]::backdrop{animation:dim-in 200ms ease-out}
+  .board-menu button,.paste-area button,#library .shelf-actions button,.pgn-dialog button{transition:transform 155ms cubic-bezier(.2,0,0,1),background-color 120ms ease-out}
+  .board-menu button:active,.paste-area button:active,#library .shelf-actions button:active,.pgn-dialog button:active{transition-duration:70ms;transform:scale(.97)}
+  .tabs button,.actions button{transition:color 130ms ease-out,background-color 100ms ease-out}
+  #library .database-extra:not([hidden]),.rep-comments,.pe-head{animation:pop-in 170ms cubic-bezier(.2,0,0,1)}
+}

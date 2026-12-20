@@ -1,16 +1,40 @@
 (function(){
   'use strict';
+  // Navigation never waits on an effect. Only animate incoming live views;
+  // an interrupted transition cannot leave a tap shield or a stale board image.
+  const transitions=new WeakMap();
+  window.enterView=function(el,x=0,y=0,duration=210){
+    if(!el?.animate)return;
+    transitions.get(el)?.cancel();
+    if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
+    const animation=el.animate([
+      {opacity:.24,transform:'translate('+x+'px,'+y+'px)'},
+      {opacity:1,transform:'translate(0,0)'}
+    ],{duration,easing:'cubic-bezier(.2,0,0,1)'});
+    transitions.set(el,animation);
+  };
+  window.enterBoard=function(direction){
+    // Leave the playing surface in place so gestures always see its real bounds.
+    window.enterView(document.getElementById('board-wrap'),0,0,170);
+    window.enterView(document.getElementById('panel'),direction*18,0,direction>0?215:175);
+  };
   // Common [%cal]/[%csl] tags and ChessTempo [Gc8-b7] shorthand.
   const colours={G:'#198640',R:'#c82d2b',B:'#1266c5',Y:'#e8ab00',O:'#dd6b1a'};
+  // Evaluation metadata is not prose. Never change the stored PGN.
+  function withoutEval(value,tags){
+    return String(value || '').replace(/\[\s*%(?:eval|evp)\b[^\[\]]*\]/gi,tag=>{
+      tags?.push(tag);
+      return '';
+    });
+  }
   function parseHints(value,collect){
-    // ChessBase evaluation profile, not prose. Never change the stored PGN.
-    return String(value || '').replace(/\[%evp\s+[+-]?\d+(?:\s*,\s*[+-]?\d+){2,}\s*\]/gi,'')
+    return withoutEval(value)
       .replace(/\[(?:(?:%cal|%csl)\s+)?([GRBYO][a-h][1-8](?:-?[a-h][1-8])?(?:\s*,\s*[GRBYO][a-h][1-8](?:-?[a-h][1-8])?)*)\]/g,(_,items)=>{
       if(collect)for(const item of items.split(/\s*,\s*/))collect.add(item.replace('-',''));
       return '';
     }).trim();
   }
-  window.pgnHints={text:parseHints,draw(svg,notes,point){
+  window.pgnHints={withoutEval,text:parseHints,draw(svg,notes,point){
     const shapes=new Set();
     for(const text of notes)parseHints(text,shapes);
     let html='';

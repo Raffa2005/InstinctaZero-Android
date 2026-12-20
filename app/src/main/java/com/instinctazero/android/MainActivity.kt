@@ -66,6 +66,20 @@ private const val ARCHIVE_PAGE_SIZE = 20
 class MainActivity : ComponentActivity() {
     private lateinit var shellRoot: FrameLayout
     private lateinit var nativeLayer: FrameLayout
+    private lateinit var nativePage: FrameLayout
+    private var displayedScreen: ShellScreen? = null
+    private val settle = android.view.animation.PathInterpolator(.2f,0f,0f,1f)
+    private fun View.arrive(back:Boolean) {
+        animate().cancel()
+        if(!android.animation.ValueAnimator.areAnimatorsEnabled()){
+            translationX=0f;alpha=1f
+            return
+        }
+        translationX=(if(back) -16.dp else 24.dp).toFloat()
+        alpha=0f
+        animate().translationX(0f).alpha(1f).setDuration(if(back)180L else 240L)
+            .setInterpolator(settle).start()
+    }
     private lateinit var webView: WebView
     private lateinit var nativeBridge: NativeAnalysisBridge
     internal val privacy by lazy { AccountPrivacy(getSharedPreferences("display_privacy",Context.MODE_PRIVATE)) }
@@ -171,6 +185,8 @@ class MainActivity : ComponentActivity() {
         nativeBridge.attachWebView(webView)
 
         shellRoot.addView(webView, matchFrame())
+        nativePage=FrameLayout(this)
+        nativeLayer.addView(nativePage,matchFrame())
         shellRoot.addView(nativeLayer, matchFrame())
         setContentView(shellRoot)
         renderNativeScreen()
@@ -339,13 +355,15 @@ class MainActivity : ComponentActivity() {
         nativeBridge.cancelAll("left board")
         archiveMessage=null
         nativeLayer.visibility=View.VISIBLE
-        renderNativeScreen()
+        renderNativeScreen(back=true)
         if(navigation.screen==ShellScreen.GAMES)gameList?.setSelectionFromTop(listIndex,listTop)
     }
 
     private fun resumeBelowNative() {
-        if(navigation.screen!=ShellScreen.ANALYSIS){renderNativeScreen();return}
+        if(navigation.screen!=ShellScreen.ANALYSIS){renderNativeScreen(back=true);return}
+        displayedScreen=ShellScreen.ANALYSIS
         nativeLayer.visibility=View.GONE
+        webView.arrive(back=true)
         webView.evaluateJavascript("window.InstinctaZero?.resumeShelf?.();void 0;",null)
         setAnalysisActive(true)
     }
@@ -434,6 +452,8 @@ class MainActivity : ComponentActivity() {
         cancelPairingIfActive("left profile")
         navigation.showAnalysis()
         archiveLoading = false
+        if(displayedScreen!=ShellScreen.ANALYSIS)webView.arrive(back=false)
+        displayedScreen=ShellScreen.ANALYSIS
         nativeLayer.visibility = View.GONE
         webView.visibility = if(privacyRefreshPending) View.INVISIBLE else View.VISIBLE
         if (webPageLoaded && pendingArchivedGame == null && !pendingBoardEditor && !pendingFresh && !pendingRepertoires) setAnalysisActive(true)
@@ -622,10 +642,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun renderNativeScreen() {
+    private fun renderNativeScreen(back:Boolean=false) {
         rememberPrivateAccounts(JSONObject(nativeBridge.getConnectionState()))
         if (navigation.screen != ShellScreen.GAMES) archiveAdapter = null
-        nativeLayer.removeAllViews()
+        // Keep the transition on a stable host. Archive and pairing callbacks
+        // rebuild content, but aren't navigation and mustn't replay or cut it off.
+        val changed=displayedScreen!=null && displayedScreen!=navigation.screen
+        displayedScreen=navigation.screen
+        nativePage.removeAllViews()
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(SHELL_BACKGROUND)
@@ -652,8 +676,21 @@ class MainActivity : ComponentActivity() {
             },::showRepertoires,privacy,nativeBridge::repertoireBackupAction),weighted())
             else -> page.addView(homeContent(), weighted())
         }
-        nativeLayer.addView(page, matchFrame())
-        if (navigation.drawerOpen) nativeLayer.addView(drawerOverlay(), matchFrame())
+        nativePage.addView(page, matchFrame())
+        if(changed)nativePage.arrive(back || navigation.screen==ShellScreen.HOME)
+        val drawer=nativeLayer.getChildAt(1)
+        if(navigation.drawerOpen){
+            if(drawer==null)nativeLayer.addView(drawerOverlay(),matchFrame())
+        }else if(drawer!=null){
+            nativeLayer.removeView(drawer)
+            if(!changed && android.animation.ValueAnimator.areAnimatorsEnabled()){
+                // The outgoing scrim cannot swallow taps on the newly exposed page.
+                nativeLayer.overlay.add(drawer)
+                drawer.animate().alpha(0f).translationX(-32.dp.toFloat()).setDuration(150)
+                    .setInterpolator(android.view.animation.AccelerateInterpolator())
+                    .withEndAction { nativeLayer.overlay.remove(drawer) }.start()
+            }
+        }
     }
 
     private val ui by lazy { WorkspaceMenu(this) }
@@ -699,6 +736,10 @@ class MainActivity : ComponentActivity() {
     private fun drawerOverlay() = FrameLayout(this).apply {
         addView(View(this@MainActivity).apply {
             setBackgroundColor(0x99000000.toInt())
+            if(android.animation.ValueAnimator.areAnimatorsEnabled()){
+                alpha=0f
+                animate().alpha(1f).setInterpolator(settle).setDuration(200).start()
+            }
             setOnClickListener { navigation.closeDrawer(); renderNativeScreen() }
         }, matchFrame())
         val content = ui.column().apply {
@@ -720,8 +761,11 @@ class MainActivity : ComponentActivity() {
                 cornerRadii = floatArrayOf(0f,0f,r,r,r,r,0f,0f)
             }
             clipToOutline = true
-            translationX = -28.dp.toFloat()
-            animate().translationX(0f).setDuration(125).start()
+            if(android.animation.ValueAnimator.areAnimatorsEnabled()){
+                translationX=-54.dp.toFloat()
+                alpha=0f
+                animate().translationX(0f).alpha(1f).setInterpolator(settle).setDuration(245).start()
+            }
         }, FrameLayout.LayoutParams(292.dp, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START))
     }
 

@@ -25,6 +25,7 @@ internal class StudyDatabase(private val folder:File,private val legacy:SharedPr
         execSQL("CREATE TABLE IF NOT EXISTS shelf(slot TEXT PRIMARY KEY,stamp INTEGER,label TEXT,pinned INTEGER)")
         execSQL("CREATE TABLE IF NOT EXISTS courses(id TEXT PRIMARY KEY,name TEXT,chapters INTEGER,rep TEXT)")
         execSQL("CREATE TABLE IF NOT EXISTS course_sources(digest TEXT PRIMARY KEY,file TEXT NOT NULL)")
+        execSQL("CREATE TABLE IF NOT EXISTS closed_courses(file TEXT PRIMARY KEY)")
     }
     private fun slot(state:JSONObject)=state.optString("workspace").takeIf { validSlot(it) }
         ?: if(state.optBoolean("editedPosition"))"position" else "study"

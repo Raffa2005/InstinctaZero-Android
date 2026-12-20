@@ -251,8 +251,9 @@
     }
     function editComment(rep, position = rep) {
       api.settings(); adjusting = null;
-      const text = (position.comments || []).join('\n\n');
-      commentEditor = {id:rep.id,name:rep.name,fen:position.fen || api.context().fen,text,original:text,edited:!!position.comment_edited};
+      const source=(position.comments || []).join('\n\n'), tags=[];
+      const text=(window.pgnHints?.withoutEval?.(source,tags) ?? source).trim();
+      commentEditor = {tags,id:rep.id,name:rep.name,fen:position.fen || api.context().fen,text,original:text,edited:!!position.comment_edited};
       api.render();
     }
     function commentForm() {
@@ -395,7 +396,7 @@
           const e = commentEditor; if(!e || editing) return;
           input?.blur();
           if(action === 'save-comment' && e.text === e.original) { commentEditor = null; api.closeSettings(); return; }
-          saveEdit(e.id,action === 'save-comment' ? 'comment' : 'reset_comment',[],{fen:e.fen,comment:e.text,entries:[]}); return;
+          saveEdit(e.id,action === 'save-comment' ? 'comment' : 'reset_comment',[],{fen:e.fen,comment:[e.text,...e.tags].filter(Boolean).join(' '),entries:[]}); return;
         }
         if (action === 'choose') { api.settings(); return; }
         if (action === 'backups') { native()?.openRepertoireBackups?.();return; }

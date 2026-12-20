@@ -20,7 +20,7 @@
   const BOOK_RATINGS = [1600,1800,2000,2200,2500];
   let settingsSection='Board';
   const settings = { leelaLines:0, sfLines:2, sfDepth:16, smartInput: true, nodes: 1000, arrowCount: 8, arrowMode:'best', enabled: true, showArrows: true, backend:'cpu', bookSource:'lichess', bookSpeeds:[], bookRatings:[] };
-  let tab = 'engine', panelView = null, promotionPicker = null, nodeId = 0, restoring = false, activeNavigationStop = null, analysisActive = false, bookSettingsDirty = false, persistTimer = null, variationTarget = null;
+  let tab = 'moves', panelView = null, promotionPicker = null, nodeId = 0, restoring = false, activeNavigationStop = null, analysisActive = false, bookSettingsDirty = false, persistTimer = null, variationTarget = null;
   let studyContext = { gameId:null, initialFen:START_FEN, title:'Local analysis', subtitle:'Starting position' };
   const root = { id: 0, fen: START_FEN, san: null, move: null, number: 1, color: 'w', parent: null, children: [], selectedChild: null };
   let cursor = root;
@@ -218,7 +218,7 @@
     } catch (_) {saveNotice('Board not saved · keep it open and tap to retry');return false;}
   }
   function scheduleStudySave() { if (restoring) return; if (persistTimer) clearTimeout(persistTimer); persistTimer = setTimeout(saveStudyNow, 120); }
-  function resetRoot(fen, context) { clearClickChoice(); root.fen = fen; root.children = []; root.selectedChild = null; delete root.analysisCache; nodeId = 0; cursor = root; studyContext = context; chess.load(fen); treeRevision++;nodeIndex.clear();nodeIndex.set(0,root);dirtyBranches.clear();replaceSavedTree=true;savedRevision=context.workspace ? native()?.workspaceRevision?.(context.workspace) || 0 : native()?.getStudyRevision?.(!!context.editedPosition) || 0; }
+  function resetRoot(fen, context) { pasteOffer=null;clearClickChoice(); root.fen = fen; root.children = []; root.selectedChild = null; delete root.analysisCache; nodeId = 0; cursor = root; studyContext = context; chess.load(fen); treeRevision++;nodeIndex.clear();nodeIndex.set(0,root);dirtyBranches.clear();replaceSavedTree=true;savedRevision=context.workspace ? native()?.workspaceRevision?.(context.workspace) || 0 : native()?.getStudyRevision?.(!!context.editedPosition) || 0; }
   function rebuildTree(rawChildren, parent) {
     if(!Array.isArray(rawChildren))throw Error('Invalid saved tree');
     const stack=rawChildren.slice().reverse().map(raw=>({raw,parent}));
@@ -378,7 +378,7 @@
   function coherentAnalysisSnapshot(data, targetNodes) { if (!data || !Array.isArray(data.lines) || data.search_phase === 'provisional') return null; const joined = joinedPositiveLines(data), authoritative = data.search_phase === 'ready' || data.search_phase === 'final'; if (!joined.lines.length && !authoritative) return null; return Object.assign({}, data, { inherited:false, mobile_backend:settings.backend, target_nodes:targetNodes == null ? data.target_nodes : targetNodes, lines:joined.lines, move_stats:joined.stats }); }
   function applyAnalysisSnapshot(snapshot, status, redraw = true) { engine.lastGood = snapshot; engine.lines = snapshot && Array.isArray(snapshot.lines) ? snapshot.lines : []; engine.stats = snapshot || null; engine.progress = snapshot && snapshot.progress || null; engine.status = status || 'cached'; engine.error = ''; if (redraw) renderArrows(engine.lines); }
   function restoreCachedAnalysis() { const cached = cursor.analysisCache, target = finiteMetric(cached && cached.target_nodes); if (cached && target === settings.nodes && cached.mobile_backend === settings.backend) applyAnalysisSnapshot(cached, cached.inherited ? 'inherited' : 'cached'); else { engine.status = 'idle'; engine.lastGood = null; engine.lines = []; engine.stats = null; engine.progress = null; engine.error = ''; renderArrows([]); } }
-  function onPositionChanged() { gestures.cancel(false); if (gameLoading || editingPosition()) return; if (repertoirePanel) repertoirePanel.refresh(); resetTransport(); restoreCachedAnalysis(); scheduleAnalysis(); if (tab === 'book') requestBook(); renderActivePanel(); }
+  function onPositionChanged() { if(root.children.length)pasteOffer=null;gestures.cancel(false); if (gameLoading || editingPosition()) return; if (repertoirePanel) repertoirePanel.refresh(); resetTransport(); restoreCachedAnalysis(); scheduleAnalysis(); if (tab === 'book') requestBook(); renderActivePanel(); }
   function finiteMetric(value) { if (value === null || value === undefined || value === '') return null; const number = Number(value); return Number.isFinite(number) ? number : null; }
   function compactCount(value) { const number = Math.max(0, finiteMetric(value) || 0); if (number >= 1000000) return (number / 1000000).toFixed(number >= 10000000 ? 0 : 1).replace(/\.0$/, '') + 'M'; if (number >= 1000) return (number / 1000).toFixed(number >= 100000 ? 0 : 1).replace(/\.0$/, '') + 'K'; return String(Math.round(number)); }
   function whiteEvalText(line) { if (line && line.white_score != null && line.white_score !== 'n/a') return String(line.white_score); const mate = finiteMetric(line && line.white_mate); if (mate !== null) return '#' + mate; const cp = finiteMetric(line && line.white_cp); return cp === null ? '—' : (cp / 100 >= 0 ? '+' : '') + (cp / 100).toFixed(2); }
@@ -460,7 +460,29 @@
     }
     return parts.join('');
   }
+  let pasteOffer=null;
+  function offerClipboard(){
+    const kind=native()?.clipboardChess?.();
+    if(kind!=='pgn' && kind!=='fen')return;
+    pasteOffer={kind};
+    renderedTreeRevision=-1;
+    renderPanel();
+  }
+  async function pasteFromNotation(button){
+    const offer=pasteOffer;
+    if(!offer || offer.pending)return;
+    const current=()=>pasteOffer===offer && !root.children.length && !panelView && tab==='moves' &&
+      !gameLoading && !editingPosition() && !library.visible() && analysisActive;
+    offer.pending=true;
+    button.disabled=true;
+    try{await library.paste(offer.kind,current);}
+    catch(_){if(current())saveNotice('Could not read the copied '+offer.kind.toUpperCase()+'.');}
+    finally{offer.pending=false;button.disabled=false;}
+  }
   function movesPanel() {
+    if(pasteOffer && !root.children.length){
+      return '<div class="moves paste-area"><button data-paste-chess><span class="fa" aria-hidden="true">&#xf0ea;</span>Paste '+pasteOffer.kind.toUpperCase()+'</button></div>';
+    }
     return root.children.length || studyContext.rootNote ? '<div class="moves">'+commentMarkup(studyContext.rootNote)+renderMoves(root)+'</div>':'<div class="empty">Tap or drag a piece to start.</div>';
   }
   function chapterNotes(){
@@ -503,15 +525,22 @@
       (settings.bookSource === 'lichess' ? '<div class="filter-title">Speed <small>' + safe(filterSummary(settings.bookSpeeds)) + '</small></div><div class="filter-grid filter-five">' + BOOK_SPEEDS.map(value => chip(value, value === 'correspondence' ? 'Corr.' : value[0].toUpperCase() + value.slice(1), settings.bookSpeeds.includes(value))).join('') + '</div><div class="filter-title">Rating <small>' + safe(filterSummary(settings.bookRatings)) + '</small></div><div class="filter-grid filter-five">' + BOOK_RATINGS.map(value => chip(value, value, settings.bookRatings.includes(value))).join('') + '</div>' : '') + '</div>';
     if (panelView === 'confirmDelete') return '<div class="panel-view"><p>Delete the current branch?</p><div class="panel-buttons"><button data-confirm-delete>Delete</button><button data-cancel-delete>Keep</button></div></div>';
     if(panelView==='confirmReset')return '<div class="panel-view"><p>Reset this board?</p><div class="panel-buttons"><button data-confirm-reset>Reset</button><button data-keep>Keep</button></div></div>';
-    return '<div class="panel-view board-menu"><div class="panel-buttons panel-buttons-stack">'+
-      '<button data-editor>Board editor</button>'+
-      (studyContext.editedPosition?'<button data-source-board>Return to saved board</button>':'')+
-      '<button data-reset>New / reset</button>'+
-      '<button data-delete'+(cursor.parent?'':' disabled')+'>Delete current branch</button>'+
-      '<div class="jump"><button data-first'+(cursor.parent?'':' disabled')+'>First move</button>'+
-      '<button data-last'+(mainlineChild(cursor)?'':' disabled')+'>Last move</button></div>'+
-      '<div class="jump"><button data-shelf="save">Save analysis</button><button data-shelf="library">PGN files</button></div>'+
-      '<div class="jump"><button data-shelf="search">Find this position</button><button data-shelf="history">History</button></div></div></div>';
+    const tile=(attr,glyph,label,name=label,disabled=false)=>
+      '<button '+attr+' aria-label="'+name+'"'+(disabled?' disabled':'')+'>'+
+      '<span class="fa" aria-hidden="true">&#x'+glyph+';</span>'+label+'</button>';
+    return '<div class="board-menu"><div class="board-tools">'+
+      tile('data-shelf="save"','f0c7','Save','Save analysis')+
+      tile('data-shelf="library"','f07c','PGN files')+
+      tile('data-shelf="history"','f1da','History')+
+      tile('data-editor','f044','Editor','Board editor')+
+      tile('data-shelf="search"','f002','Find position','Find this position')+
+      tile('data-reset','f067','New board','New / reset')+
+      '</div><div class="board-shortcuts">'+
+      tile('data-first','f048','','First move',!cursor.parent)+
+      tile('data-last','f051','','Last move',!mainlineChild(cursor))+
+      (studyContext.editedPosition?tile('data-source-board','f0e2','','Return to saved board'):'')+
+      tile('data-delete','f1f8','','Delete current branch',!cursor.parent)+
+      '</div></div>';
   }
   function heading() {
     const chapter=studyContext.course && (library.position() || studyContext.course);
@@ -537,6 +566,13 @@
     if(gameLoading)return;
     const settingsTab=document.querySelector('[data-panel-tab]');
     settingsTab.hidden=!panelView;settingsTab.classList.toggle('selected',!!panelView);
+    const tools=['study','confirmDelete','confirmReset'].includes(panelView);
+    if(panelView){
+      const icon=tools?'\uf141':'\uf013';
+      if(settingsTab.textContent!==icon)settingsTab.textContent=icon;
+      settingsTab.setAttribute('aria-label',tools?'Close tools':'Close settings');
+    }
+    document.querySelector('[data-action="menu"]').classList.toggle('tools-open',tools);
     const marker=document.querySelector('[data-tab="repertoire"]');
     const summary=repertoirePanel?privacy.text(repertoirePanel.summary()):'';
     marker.title=summary || 'Repertoires';
@@ -544,7 +580,7 @@
     marker.classList.toggle('rep-covered',!!summary && !outside);
     marker.classList.toggle('rep-deviated',outside);
   }
-  function closePanelView() { const refreshBook = panelView === 'bookSettings' && bookSettingsDirty; panelView = null; variationTarget = null; if (refreshBook) { bookSettingsDirty = false; requestBook(); } renderPanel(); scheduleStudySave(); }
+  function closePanelView() { const refreshBook = panelView === 'bookSettings' && bookSettingsDirty; panelView = null; variationTarget = null; if (refreshBook) { bookSettingsDirty = false; requestBook(); } renderPanel();window.enterView(panel,0,-8,155);scheduleStudySave(); }
   function clearAnalysisCaches(node) { delete node.analysisCache; node.children.forEach(clearAnalysisCaches); }
   function persistBookSettings() { saveUiSettings(); cancelBookRequest(); book.data = null; bookSettingsDirty = true; }
   function bindPanelView() {
@@ -602,7 +638,7 @@
         restore(end);
       };
     } else if(panelView==='confirmReset') {
-      panel.querySelector('[data-confirm-reset]').onclick=()=>{panelView=null;resetStudy();};
+      panel.querySelector('[data-confirm-reset]').onclick=()=>{panelView=null;if(resetStudy())offerClipboard();};
       panel.querySelector('[data-keep]').onclick=closePanelView;
     }
     else if (panelView === 'confirmDelete') { panel.querySelector('[data-confirm-delete]').onclick = () => { panelView = null; deleteCurrentBranch(); }; panel.querySelector('[data-cancel-delete]').onclick = closePanelView; }
@@ -635,6 +671,8 @@
   });
   panel.addEventListener('contextmenu',event=>{if(event.target.closest('.move'))event.preventDefault();});
   panel.addEventListener('click',event=>{
+    const paste=event.target.closest('[data-paste-chess]');
+    if(paste)return pasteFromNotation(paste);
     const move=event.target.closest('.move[data-node]');
     if(move && move!==heldMove)restore(findNode(Number(move.dataset.node)));
   });
@@ -720,6 +758,7 @@
     if(panelView==='repertoireSettings' && repertoirePanel?.hasEditorFocus())return;
     if(panelView) {
       panel.innerHTML=panelViewHtml();
+      if(panelView==='study')panel.scrollTop=0;
       bindPanelView();
       return;
     }
@@ -889,7 +928,9 @@
     shapes.forEach(shape => destinationCounts.set(shape.move.slice(2,4), (destinationCounts.get(shape.move.slice(2,4)) || 0) + 1));
     arrows.innerHTML = defs + shapes.map(shape => arrowLine(shape.move, shape.kind, shape.width, destinationCounts.get(shape.move.slice(2,4)) > 1 ? 20 : 10)).join('');
   }
-  function openPanelView(kind) { gestures.cancel(); if (wrap.classList.contains('expanded')) { wrap.classList.remove('expanded'); refreshBoardBounds(); scheduleStudySave(); } panelView = kind; if (kind === 'repertoireSettings' && repertoirePanel) repertoirePanel.beginSettings(); renderPanel(); }
+  function openPanelView(kind) { gestures.cancel(); if (wrap.classList.contains('expanded')) { wrap.classList.remove('expanded'); refreshBoardBounds(); scheduleStudySave(); } panelView = kind; if (kind === 'repertoireSettings' && repertoirePanel) repertoirePanel.beginSettings();
+    renderPanel();window.enterView(panel,0,14,205);
+  }
   function deleteCurrentBranch() { if (!cursor.parent) return; const parent = cursor.parent; parent.children = parent.children.filter(child => child !== cursor); forgetBranch(cursor);changedBranch(parent);parent.selectedChild = mainlineChild(parent); restore(parent); }
   function promoteVariation(target) {
     if(!target)return;
@@ -913,8 +954,12 @@
     saveStudyNow();
     renderPanel();
   }
-  function resetStudy() { if(!saveStudyNow())return; const editedPosition = !!studyContext.editedPosition; stopGameLoad(); if(repertoirePanel)repertoirePanel.setActive(analysisActive,false); restoring = true; resetTransport(); resetRoot(START_FEN, { gameId:null, workspace:boardId(),returnSlot:studyContext.returnSlot, editedPosition, initialFen:START_FEN, title:editedPosition?'Edited position':'Local analysis', subtitle:'Starting position' }); wrap.classList.remove('orientation-black'); wrap.classList.add('orientation-white'); if (ground.state.orientation === 'black') ground.toggleOrientation(); sync(null); restoring = false; saveStudyNow(); onPositionChanged(); }
-  function showMenu() { openPanelView('study'); }
+  function resetStudy() { if(!saveStudyNow())return; const editedPosition = !!studyContext.editedPosition; stopGameLoad(); if(repertoirePanel)repertoirePanel.setActive(analysisActive,false); restoring = true; resetTransport(); resetRoot(START_FEN, { gameId:null, workspace:boardId(),returnSlot:studyContext.returnSlot, editedPosition, initialFen:START_FEN, title:editedPosition?'Edited position':'Local analysis', subtitle:'Starting position' }); wrap.classList.remove('orientation-black'); wrap.classList.add('orientation-white'); if (ground.state.orientation === 'black') ground.toggleOrientation(); sync(null); restoring = false; selectNotation(); const saved=saveStudyNow(); onPositionChanged();return saved; }
+  function selectNotation(){
+    if(tab==='book')cancelBookRequest();
+    tab='moves';
+    document.querySelectorAll('.tabs [data-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.tab===tab));
+  }
 
   async function returnToSavedBoard() {
     if(studyContext.returnSlot){
@@ -957,11 +1002,11 @@
           restoring=true;resetRoot(fen,{gameId:null,workspace:boardId(),returnSlot:studyContext.returnSlot || slot(),editedPosition:true,initialFen:fen,title:'Edited position',subtitle:'Custom setup'});
           wrap.classList.toggle('orientation-black',black);wrap.classList.toggle('orientation-white',!black);
           if(black !== (ground.state.orientation==='black'))ground.toggleOrientation();
-          tab='engine';document.querySelectorAll('.tabs [data-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.tab===tab));
+          selectNotation();
           sync(null);restoring=false;saveStudyNow();
         }
         if(repertoirePanel)repertoirePanel.setActive(analysisActive,false);
-        refreshBoardBounds();onPositionChanged();
+        refreshBoardBounds();onPositionChanged();window.enterBoard(-1);
       }
     });
     document.getElementById('app').hidden=true;
@@ -1035,12 +1080,12 @@
     window.InstinctaZero.setAnalysisActive(false);
     panelView=null;library.clear();native()?.goHome();
   }
-  function freshBoard(tab='engine',id=null,initialFen=START_FEN){
+  function freshBoard(tab='moves',id=null,initialFen=START_FEN){
     ++sampleSerial;sampleOrigin=null;
     return openStudy({v:2,workspace:boardId(),initialFen,repertoireId:id,tab,cursor:[],nodes:[],
       title:'Local analysis',revision:0,fresh:true,black:!!id && repertoirePanel?.side(id)==='black'});
   }
-  window.InstinctaZero.freshBoard=()=>{library.clear();if(freshBoard())library.offerPaste();};
+  window.InstinctaZero.freshBoard=()=>{library.clear();if(freshBoard())offerClipboard();};
   document.querySelector('[data-home]').onclick=goHome;
   function showLibrary(type,home=false){
     library.enter(type,home);
@@ -1059,7 +1104,7 @@
   const library=window.installLibrary({
     smart:()=>settings.smartInput,goHome,notice:saveNotice,open:state=>{sampleOrigin=null;return openStudy(state);},save:saveStudyNow,slot,fen:()=>repertoireContext().fen,cover:coverBoard,
     catalog:()=>repertoirePanel?.reload(), manager:()=>repertoirePanel,
-    pasteFen:fen=>{new Chess(fen);return freshBoard('engine',null,fen);},
+    pasteFen:fen=>{new Chess(fen);return freshBoard('moves',null,fen);},
     black:()=>ground.state.orientation==='black',
     origin:()=>({slot:slot(),tab,panelView,scroll:panel.scrollTop,sampleOrigin}),
     resume:previous=>{
@@ -1224,11 +1269,24 @@
       return true;
     } if (tab === 'repertoire' && repertoirePanel && repertoirePanel.back()) return true; if(sampleOrigin){returnSample();return true;} return library.back(); };
 
-  function animatePanel() { if (panel.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) panel.animate([{opacity:.5,transform:'translateY(4px)'},{opacity:1,transform:'translateY(0)'}], {duration:120}); }
-  function setTab(next) { gestures.cancel(); if (gameLoading) { if(['info','moves','engine','book','repertoire'].includes(next))gameLoading.tab = next;return; }  if (repertoirePanel && repertoirePanel.isLibrary() && next !== 'repertoire') repertoirePanel.back(); if (!['info','moves','engine','book','repertoire'].includes(next)) return; if (tab === 'book' && next !== 'book') cancelBookRequest(); const refreshBook = panelView === 'bookSettings' && bookSettingsDirty; panelView = null; variationTarget = null; tab = next; animatePanel(); document.querySelectorAll('.tabs [data-tab]').forEach(item => item.classList.toggle('selected', item.dataset.tab === tab)); renderPanel(); scheduleStudySave(); if (tab === 'repertoire' && repertoirePanel) repertoirePanel.refresh(); if (tab === 'book' || refreshBook) { bookSettingsDirty = false; if (tab === 'book') requestBook(); } }
+  function switchPanel(next){
+    const order=['info','moves','engine','book','repertoire'];
+    const direction=Math.sign(order.indexOf(next)-order.indexOf(tab));
+    if(panelView)window.enterView(panel,0,-8,155);
+    else if(direction)window.enterView(panel,14*direction,0,175);
+    if(direction && !panelView){
+      const target=document.querySelector('[data-tab="'+next+'"]');
+      const from=document.querySelector('[data-tab="'+tab+'"]');
+      window.enterView(target.querySelector('i'),from.offsetLeft-target.offsetLeft,0,210);
+    }
+  }
+  function setTab(next) { gestures.cancel(); if (gameLoading) { if(['info','moves','engine','book','repertoire'].includes(next))gameLoading.tab = next;return; }  if (repertoirePanel && repertoirePanel.isLibrary() && next !== 'repertoire') repertoirePanel.back(); if (!['info','moves','engine','book','repertoire'].includes(next)) return; if (tab === 'book' && next !== 'book') cancelBookRequest(); const refreshBook = panelView === 'bookSettings' && bookSettingsDirty; switchPanel(next); panelView = null; variationTarget = null; tab = next; document.querySelectorAll('.tabs [data-tab]').forEach(item => item.classList.toggle('selected', item.dataset.tab === tab)); renderPanel(); scheduleStudySave(); if (tab === 'repertoire' && repertoirePanel) repertoirePanel.refresh(); if (tab === 'book' || refreshBook) { bookSettingsDirty = false; if (tab === 'book') requestBook(); } }
   function stopActiveNavigation() { if (activeNavigationStop) activeNavigationStop(); }
   function bindRepeatingNavigation(button, target) { let delay = null, repeat = null, active = false; const stop = () => { active = false; if (delay !== null) clearTimeout(delay); if (repeat !== null) clearInterval(repeat); delay = repeat = null; if (activeNavigationStop === stop) activeNavigationStop = null; button.blur(); }; const go = () => { const next = target(); if (!next) { stop(); return false; } restore(next); button.blur(); return true; }; button.onpointerdown = event => { if (button.disabled) return; event.preventDefault(); stopActiveNavigation(); activeNavigationStop = stop; active = true; if (button.setPointerCapture) { try { button.setPointerCapture(event.pointerId); } catch (_) {} } if (!go()) return; delay = setTimeout(() => { if (active) repeat = setInterval(go, 60); }, 150); }; button.onpointerup = button.onpointercancel = button.onlostpointercapture = stop; button.onclick = event => event.preventDefault(); }
-  document.querySelectorAll('.tabs [data-tab]').forEach(button => button.onclick = () => setTab(button.dataset.tab));
+  document.querySelectorAll('.tabs [data-tab]').forEach(button=>{
+    button.append(document.createElement('i'));
+    button.onclick=()=>setTab(button.dataset.tab);
+  });
   document.querySelector('[data-panel-tab]').onclick = closePanelView;
   document.addEventListener('keydown', event => { if (event.key !== 'Escape') return; if (promotionPicker) promotionPicker.querySelector('[data-cancel]').click(); else if (panelView) closePanelView(); });
   function pageHidden(){interruptInput();saveStudyNow();resetTransport();}

@@ -93,8 +93,8 @@
       if(host.hidden){
         if(nativeBoard)return false;
         if(!page)return false;
-        show(page,false);
-      }else if(stack.length)show(stack.pop(),false);
+        show(page,false,-1);
+      }else if(stack.length)show(stack.pop(),false,-1);
       else leave();
       return true;
     }
@@ -114,7 +114,7 @@
         home=parent?.home || false;origin=parent?.origin || null;
         close();
         if(exit)bridge().leaveAnalysis();
-        else api.resume(previous);
+        else {api.resume(previous);window.enterBoard(-1);}
       }catch(e){message(e.message);}
       finally{leaving=false;}
     }
@@ -124,12 +124,14 @@
     function begin(){
       if(page)page.scroll=scroll();
     }
-    async function open(query,items=null,at=-1){
+    async function open(query,items=null,at=-1,current=null){
       const epoch=++generation;
       if(!api.save())return;
-      if(!host.hidden)begin();
+      const fromList=!host.hidden;
+      if(fromList)begin();
       const state=await call({action:'open',slot:query.slot,file:query.file,rep:query.rep,n:query.n});
-      if(epoch!==generation)return;
+      if(epoch!==generation || (current && !current()))return;
+      if(query.notation)state.tab='moves';
       if(!state.v)throw Error('Board not found.');
       if(query.n){
         state.course={file:query.file,rep:query.rep,n:query.n,count:query.count,name:query.courseName};
@@ -151,6 +153,7 @@
       if(!api.open(state)){sequence=old;index=prior;throw Error('Could not load this chapter.');}
       if(page)page.last=itemKey(query);
       close();
+      if(fromList || query.notation)window.enterBoard(1);
     }
     const dialog=element('dialog','','pgn-dialog');
     dialog.setAttribute('aria-label','Share PGN');
@@ -171,26 +174,18 @@
     function option(label,fn){
       return action(label,()=>{dialog.close();return fn();});
     }
-    function offerPaste(){
-      const kind=bridge()?.clipboardChess?.();
-      if(kind!=='pgn' && kind!=='fen')return;
-      const status=element('p',''), epoch=generation;
-      present(kind==='fen'?'Position on clipboard':'PGN on clipboard',status,
-        action(kind==='fen'?'Paste position':'Open PGN',async()=>{
-          try{
-            const data=await call({action:'paste',kind});
-            if(!dialog.open || epoch!==generation)return;
-            if(data.fen){
-              if(!api.pasteFen(data.fen))throw Error();
-            }else if(data.count===1){
-              await open({file:data.file,rep:data.rep,n:1,count:1,courseName:data.name});
-            }else{
-              home=true;
-              show({type:'list',...data},false);
-            }
-            dialog.close();
-          }catch(_){status.textContent='Could not read the copied '+kind.toUpperCase()+'.';}
-        }));
+    async function paste(kind,current){
+      const epoch=generation;
+      const data=await call({action:'paste',kind});
+      if(!current() || epoch!==generation)return;
+      if(data.fen){
+        if(!api.pasteFen(data.fen))throw Error();
+      }else if(data.count===1){
+        await open({file:data.file,rep:data.rep,n:1,count:1,courseName:data.name,notation:true},null,-1,current);
+      }else{
+        home=true;
+        show({type:'list',...data},false);
+      }
     }
     function sharing(q){
       const status=element('p','');
@@ -306,6 +301,7 @@
       }
       host.append(setup);setup.hidden=false;
       picker.open(fen,black,done);
+      window.enterView(setup.querySelector('header'),18,0);
     }
     function positionFilter(container,q,refresh,optional=false){
       const update=change=>{
@@ -442,6 +438,35 @@
         }
       }
     }
+    function fileList(q,files,body){
+      const closed=element('details','','closed-files');
+      const count=files.filter(file=>file.closed).length;
+      closed.append(element('summary','Closed PGNs · '+count));
+      for(const file of files){
+        const line=element('div','','file-row');
+        const title=privacy.text(file.name);
+        const info=file.count+(file.count===1?' chapter':' chapters')+(file.rep?' · Repertoire':'');
+        const toggle=async()=>{
+          await call({action:'file_visibility',file:file.file,closed:!file.closed});
+          if(page!==q || host.hidden)return;
+          begin();
+          if(file.closed)q.last=itemKey(file);
+          else if(q.last===itemKey(file))q.last=null;
+          await show(q,false);
+        };
+        if(file.closed){
+          const restore=row('\uf0e2',file.name,info,toggle);
+          restore.setAttribute('aria-label','Reopen '+title);
+          closed.append(restore);
+        }else{
+          const closeFile=action('×',toggle,'close-file');
+          closeFile.setAttribute('aria-label','Close '+title);
+          line.append(row('\uf15c',file.name,info,()=>show({type:'list',...file})),closeFile);
+          body.append(mark(line,file));
+        }
+      }
+      if(count)body.append(closed);
+    }
     function manageBooks(q,books,body,status){
       const manager=api.manager();
       const board=id=>{begin();close();api.repertoire(id);};
@@ -535,7 +560,8 @@
       }
       draw();
     }
-    async function show(next,push=true){
+    async function show(next,push=true,direction=1){
+      const navigate=host.hidden || page!==next;
       if(push && page){
         page.scroll=scroll();
         if(next.type==='list')page.last=itemKey(next);
@@ -553,6 +579,10 @@
       const body=element('main',''),status=element('p','');
       status.setAttribute('role','status');
       body.append(status);host.replaceChildren(header,body);
+      if(navigate){
+        window.enterView(header.querySelector('strong'),direction*12,0,185);
+        window.enterView(body,direction*22,0,direction>0?235:180);
+      }
       try {
         const q=next;
         if(q.type==='delete'){
@@ -624,7 +654,7 @@
             if(!data.boards.length)status.textContent='No saved analyses or recent sidelines.';
           }else{
             body.append(load);
-            for(const file of data.files)body.append(mark(row('\uf15c',file.name,file.count+' chapters'+(file.rep?' · Repertoire':''),()=>show({type:'list',...file})),file));
+            fileList(q,data.files,body);
             if(data.books.length)body.append(row('\uf02d','Repertoire PGNs',String(data.books.length),()=>show({type:'books',name:'Repertoires'})));
           }
         }
@@ -640,7 +670,7 @@
       parents.length=stack.length=0;page=sequence=origin=null;home=false;
       if(!host.hidden)close();
     }
-    return {received,call,back,clear,open,dismiss,offerPaste,
+    return {received,call,back,clear,open,dismiss,paste,
       title:(name,course)=>present(name,...(course?[option('Show in course',course)]:[])),
       visible:()=>!host.hidden,
       fromManager:()=>{if(!host.hidden){begin();nativeBoard=true;close();}},

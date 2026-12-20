@@ -159,7 +159,11 @@
     function close(accepted){gesture=null;ground.cancelMove();opened=false;el.hidden=true;api.close(accepted||null,black);}
     el.querySelectorAll('[data-pe-close]').forEach(b=>b.onclick=()=>close(null));
     el.querySelector('[data-pe-flip]').onclick=()=>{black=!black;sync();};
-    el.querySelectorAll('[data-pe-tab]').forEach(b=>b.onclick=()=>{page=b.dataset.peTab;notice='';fenError=false;render();resize();});
+    el.querySelectorAll('[data-pe-tab]').forEach(b=>b.onclick=()=>{
+      const order=['pieces','state','fen'],dir=order.indexOf(b.dataset.peTab)-order.indexOf(page);
+      page=b.dataset.peTab;notice='';fenError=false;render();resize();
+      if(dir)window.enterView(panel,14*Math.sign(dir),0,175);
+    });
     el.querySelector('[data-pe-analyse]').onclick=()=>{const result=validate(state);if(result.fen)close(result.fen);else status();};
     new ResizeObserver(resize).observe(board);
     return {isOpen:()=>opened,close:()=>close(null),open:(currentFen,currentBlack,useCurrent=false,picking=false)=>{
@@ -169,6 +173,7 @@
       black=!useCurrent&&draft?.fen?!!draft.black:!!currentBlack;tool='move';page='pieces';undo=[];notice='';fenError=false;opened=true;el.hidden=false;
       if(!ground)ground=window.LegacyChessground(board,{fen:placement(state),coordinates:true,autoCastle:false,animation:{enabled:false},movable:{color:'both',free:true,showDests:false},premovable:{enabled:false},draggable:{enabled:true,distance:8,magnified:false,deleteOnDropOff:true},events:{change:acceptGroundChanges}});
       sync();
+      window.enterView(panel,0,14,205);
     }};
   };
 }());

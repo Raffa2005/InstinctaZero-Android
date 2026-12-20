@@ -42,7 +42,21 @@ class StudyShelfTest {
         studies.open().use { it.execSQL("DELETE FROM course_sources WHERE file=?",arrayOf(file)) }
         assertEquals(file,shelf.importFile("Test.pgn",pgn.reader()).getString("file"))
         assertEquals(file,shelf.importFile("Renamed.pgn",pgn.reader()).getString("file"))
-        assertNotEquals(file,shelf.importFile("Test.pgn","1.e4 e5 *".reader()).getString("file"))
+        val other=shelf.importFile("Test.pgn","1.e4 e5 *".reader()).getString("file")
+        assertNotEquals(file,other)
+        val change=JSONObject().put("action","file_visibility").put("file",file).put("closed",true)
+        fun closed():List<String> {
+            val files=StudyShelf(studies,RepertoireStore(ctx)).run(JSONObject().put("action","library").put("section","library")).getJSONArray("files")
+            return (0 until files.length()).map(files::getJSONObject).filter { it.getBoolean("closed") }.map { it.getString("file") }
+        }
+        shelf.run(change)
+        assertEquals(listOf(file),closed())
+        shelf.run(change.put("closed",false))
+        assertTrue(closed().isEmpty())
+        shelf.run(change.put("closed",true))
+        assertEquals(file,shelf.importFile("Test.pgn",pgn.reader()).getString("file"))
+        assertTrue(closed().isEmpty())
+        assertEquals(3,shelf.run(JSONObject().put("action","open").put("file",file).put("n",1)).getJSONArray("nodes").length())
     }
 
     @Test fun chapterRoundTripSearchAndLink() {

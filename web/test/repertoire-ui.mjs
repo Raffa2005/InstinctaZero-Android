@@ -68,7 +68,7 @@ try {
             const length=request.history.length;
             const next=length===0?['e2e4','e4']:length===1?['c7c5','c5']:length===2?['g1f3','Nf3']:['b8c6','Nc6'];
             result={results:request.selected.map(rep=>({...catalog.find(r=>r.id===rep),theory:length<=3,alternative:false,deviation:length>3?4:0,
-              comments:length?['Control the centre.\nKeep an eye on the d5 break.','<img src=x onerror=alert(1)> is plain source text.']:[],
+              comments:length?['[%eval -0.5,17] Control the centre.\nKeep an eye on the d5 break.','<img src=x onerror=alert(1)> is plain source text.']:[],
               moves:[
                 {uci:next[0],san:next[1],theory:true,alternative:length>0,own:length%2===0?rep==='white':rep!=='white',reason:'Source annotation',starting_comments:['Introduction to this variation <not markup>'],comments:['Develop naturally and prepare the centre.',rep==='white'?'A second file contributes another useful comment.':'Black’s perspective on this position.'],kind:length>0&&rep!=='white'?'alternative':'repertoire'},
                 ...(length<2?[{uci:length===0?'d2d4':'e7e5',san:length===0?'d4':'e5',theory:false,alternative:false,own:false,kind:'analysis',reason:'Informational only; does not reactivate theory',comment:''}]:[])
@@ -113,6 +113,7 @@ try {
     await page.getByRole('img',{name:'Repertoire move',exact:true}).waitFor();
     await page.getByRole('button',{name:'Comment on played move'}).tap();
     assert.match(await page.locator('.rep-comments').innerText(),/Keep an eye/);
+    assert.doesNotMatch(await page.locator('.rep-comments').innerText(),/%eval/);
     assert.match(await page.locator('.rep-comments').innerText(),/<img src=x/);
     assert.equal(await page.locator('.rep-comments img').count(),0,'comments are escaped');
     assert.equal(await page.locator('.repertoire-book-marker').getAttribute('data-square'),'e4');

@@ -38,9 +38,15 @@ test('notation is an inline mainline and introduces structure only for real sibl
   const e5 = { id:2, color:'b', number:1, san:'e5', children:[] };
   const nf3 = { id:3, color:'w', number:2, san:'Nf3', children:[] };
   root.children = [e4]; e4.children = [e5]; e5.children = [nf3];
-  const render = new Function('safe', 'cursor','window','privacy', `${source}; return renderMoves;`)(String,nf3,{pgnHints:{text:String}},{text:String});
+  const window={};
+  new Function('window',await readFile(new URL('gestures.js',controllerUrl),'utf8'))(window);
+  e4.note=JSON.stringify({after:'Keep the centre. [%eval 0.67,28] [Gc8-b7]',before:'[%eval #-5]'});
+  const render = new Function('safe', 'cursor','window','privacy', `${source}; return renderMoves;`)(String,nf3,window,{text:String});
   const mainline = render(root);
-  assert.doesNotMatch(mainline, /class="variations"/);
+  assert.match(mainline,/Keep the centre\./);
+  assert.doesNotMatch(mainline,/%eval|Gc8-b7|class="variations"/);
+  assert.match(e4.note,/%eval/);
+  delete e4.note; // The following branch checks compare only movetext.
   assert.match(mainline, />1\.<\/span>e4/);
   assert.match(mainline, />e5<\/button>/);
   assert.doesNotMatch(mainline, /1\.\.\./);
