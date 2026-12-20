@@ -21,7 +21,7 @@ internal class AccountPrivacy(private val prefs: SharedPreferences) {
     }.getOrDefault(emptyList())
     private var matcher: Regex? = pattern()
     private fun pattern() = names.takeIf { it.isNotEmpty() }?.let {
-        Regex(it.sortedByDescending(String::length).joinToString("|",transform=Regex::escape),RegexOption.IGNORE_CASE)
+        Regex("(?<![a-z0-9])(?:"+it.sortedByDescending(String::length).joinToString("|",transform=Regex::escape)+")(?![a-z0-9])",RegexOption.IGNORE_CASE)
     }
     @Synchronized fun remember(vararg identities: String) {
         val next=(names+identities.filter { it.matches(Regex("[A-Za-z0-9_-]{2,40}")) }.map { it.lowercase(Locale.ROOT) }).distinct().takeLast(128)
@@ -31,15 +31,15 @@ internal class AccountPrivacy(private val prefs: SharedPreferences) {
     @Synchronized fun config() = JSONObject().put("enabled",enabled).put("names",JSONArray(names))
     @Synchronized fun text(raw: String): String {
         if(!enabled)return raw
-        val metadata=raw.replace(Regex("\\[(\\w+)\\s+\"(?:[^\"\\\\]|\\\\.)*\"\\]")) {
-            if(it.groupValues[1].matches(Regex("FEN|SetUp|Result|Variant",RegexOption.IGNORE_CASE)))it.value
-            else "[${it.groupValues[1]} \"Hidden\"]"
+        val pattern=matcher ?: return raw
+        val links=raw.replace(Regex("""https?://[^\s<>"]+|(?:www\.)?lichess\.org/[^\s<>"]+""",RegexOption.IGNORE_CASE)){
+            if(pattern.containsMatchIn(it.value))"[link hidden]" else it.value
         }
-        val withoutLinks=metadata.replace(Regex("https?://\\S+|(?:www\\.)?lichess\\.org/\\S+",RegexOption.IGNORE_CASE),"[link hidden]")
-        return matcher?.replace(withoutLinks,"Player") ?: withoutLinks
+        return pattern.replace(links,"Player")
     }
-    fun account(raw: String) = if(enabled)"Player" else raw
-    fun player(raw: String, owner: String) = if(!enabled)raw else if(raw.equals(owner,true))"Player" else "Opponent"
+    fun account(raw: String) = if(enabled && raw.isNotBlank())"Player" else raw
+    fun linked(raw:String,owner:String)=enabled && (raw.equals(owner,true) || names.any { raw.equals(it,true) })
+    fun player(raw:String,owner:String)=if(linked(raw,owner))"Player" else raw
     fun message(raw: String, fallback: String): String = if(!enabled)raw else when(raw) {
         "Loading game…", "Refreshing accounts…", "Refreshing games…" -> raw
         else -> if(raw.startsWith("Switching to "))"Switching accounts…" else fallback
@@ -59,8 +59,8 @@ internal object PrivacyModeView {
                 thumbTintList=ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(0xffc4af75.toInt(),0xffa5a5a0.toInt()))
                 setOnCheckedChangeListener { _, value -> changed(value) }
             },LinearLayout.LayoutParams(-1,-2))
-            if(explain) addView(ui.text("Hides names and ratings on screen. Public games and original PGNs still identify players.",13f,true))
-            else if(privacy.enabled) addView(ui.text("Names and ratings hidden",13f,true))
+            if(explain) addView(ui.text("Hides linked Lichess names and ratings. Public games and original PGNs still identify players.",13f,true))
+            else if(privacy.enabled) addView(ui.text("Linked accounts hidden",13f,true))
         }
     }
 }

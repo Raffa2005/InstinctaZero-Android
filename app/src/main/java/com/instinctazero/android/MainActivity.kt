@@ -369,7 +369,7 @@ class MainActivity : ComponentActivity() {
         fileAction=action
         try {
             if(action.optString("action")=="export") {
-                val name=if(privacy.enabled)"Analysis" else action.optString("name","Analysis")
+                val name=privacy.text(action.optString("name","Analysis"))
                 createDocument.launch(name.substringBeforeLast('.').replace('/','-').take(120)+".pgn")
             } else openDocument.launch(arrayOf("*/*"))
         } catch (_:Exception){finishDocument(null)}
@@ -871,11 +871,9 @@ class MainActivity : ComponentActivity() {
             dateView.text = DateFormat.getDateInstance(DateFormat.MEDIUM)
                 .format(Date(game.optLong("last_move_at_ms")))
             matchupView.text = "${privacy.player(white,archiveAccount)}  ⚔  ${privacy.player(black,archiveAccount)}"
-            ratingsView.text = listOf(
-                playerRating(game.optJSONObject("white")).takeIf { it > 0 }?.toString() ?: "—",
-                playerRating(game.optJSONObject("black")).takeIf { it > 0 }?.toString() ?: "—",
-            ).joinToString("    ⚔    ")
-            if(privacy.enabled)ratingsView.text="Ratings hidden"
+            fun rating(side:String,player:String)=if(privacy.linked(player,archiveAccount))"—"
+                else playerRating(game.optJSONObject(side)).takeIf { it>0 }?.toString() ?: "—"
+            ratingsView.text = rating("white",white)+"    ⚔    "+rating("black",black)
             val result = gameResultPresentation(game, white, black)
             resultView.text = result.text
             resultView.setTextColor(result.color)
@@ -1116,7 +1114,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun connectionSummary(): String = JSONObject(nativeBridge.getConnectionState()).let { state ->
-        if (state.optBoolean("paired")) if(privacy.enabled)"Paired PC · identity hidden" else "Paired as ${state.optString("deviceName").ifBlank { "InstinctaZero Android" }}"
+        if (state.optBoolean("paired")) "Paired as ${privacy.text(state.optString("deviceName").ifBlank { "InstinctaZero Android" })}"
         else "Not paired"
     }
 
@@ -1342,7 +1340,7 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface fun getRepertoireSettings(): String = repertoireStore.settings()
-    @JavascriptInterface fun saveRepertoireSettings(raw: String) { runCatching { repertoireStore.saveSettings(raw);repertoireBackups.edited() } }
+    @JavascriptInterface fun saveRepertoireSettings(raw: String):Boolean = runCatching { repertoireStore.saveSettings(raw);repertoireBackups.edited() }.isSuccess
     @JavascriptInterface fun cancelRepertoireLookup() { repertoireReads.cancel() }
     @JavascriptInterface fun newBook() { activity.runOnUiThread {activity.newBook()} }
     @JavascriptInterface fun openRepertoireLibrary() { activity.runOnUiThread { activity.showRepertoireLibrary() } }
@@ -1535,7 +1533,7 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
 
     private val studyWorkspaces by lazy { StudyWorkspaceStore(studyPreferences) }
     private val studyDatabase by lazy { StudyDatabase(activity.filesDir,studyPreferences) }
-    private val shelf by lazy { StudyShelf(studyDatabase,repertoireStore) }
+    private val shelf by lazy { StudyShelf(studyDatabase,repertoireStore,activity.cacheDir) }
     private val libraryIO=Executors.newSingleThreadExecutor()
 
     @JavascriptInterface fun workspaceRevision(slot:String):Long =
@@ -1597,8 +1595,12 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
             }
             else -> libraryIO.execute {
                 val response=try {
-                    val result=shelf.run(q)
-                    if(q.optString("action")=="link")repertoireBackups.edited()
+                    val result=if(q.optString("action")=="paste"){
+                        val (kind,text)=requireNotNull(chessClip())
+                        require(kind==q.getString("kind"))
+                        if(kind=="fen")JSONObject().put("fen",text) else shelf.importFile("Clipboard.pgn",text.reader())
+                    } else shelf.run(q)
+                    if(q.optString("action") in listOf("link","rename"))repertoireBackups.edited()
                     result.toString()
                 } catch(e:Exception) {
                     errorPayload(if(q.optString("action")=="link")"Use a common start position and a smaller PGN within the 4 MiB edit limit." else "This item could not be opened.")
@@ -1636,6 +1638,11 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
     @JavascriptInterface fun getStudyRevision(edited: Boolean): Long = studyDatabase.revision(edited)
     @JavascriptInterface fun getEditorDraft(): String = studyWorkspaces.draft()
     @JavascriptInterface fun saveEditorDraft(raw: String?): Boolean = studyWorkspaces.saveDraft(raw)
+    private fun chessClip()=runCatching {
+        val clipboard=activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.primaryClip?.takeIf { it.itemCount>0 }?.getItemAt(0)?.text?.let { StudyShelf.clipboard(it.toString()) }
+    }.getOrNull()
+    @JavascriptInterface fun clipboardChess():String=chessClip()?.first.orEmpty()
     @JavascriptInterface fun pastePositionFen(): String = runCatching {
         val clipboard=activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.primaryClip?.takeIf { it.itemCount>0 }?.getItemAt(0)?.text?.toString()?.take(200).orEmpty()

@@ -9,14 +9,18 @@ function policy(config={enabled:true,names:['SecretOwner','SecondAccount']}){
 }
 test('privacy is synchronous, reversible and does not change its raw inputs',()=>{
  const {p,config}=policy(),game={title:'SecretOwner – RivalName',pgn:'[White "SecretOwner"]\n[Black "RivalName"]\n1. e4 *'},before=JSON.stringify(game);
- assert.equal(p.title(game.title,true),'Player – Opponent');
- assert.equal(p.title('RivalName – SecretOwner',true),'Opponent – Player');
- assert.equal(p.title('OldUnknownName – RivalName',true),'Opponent – Opponent');
- assert.equal(p.title('SecretOwner custom saved title',false),'Private analysis');
- assert.equal(p.subtitle('SecretOwner · 2100 · https://lichess.org/@/SecretOwner'),'Position');
- assert.equal(p.text(game.pgn),'[White "Hidden"]\n[Black "Hidden"]\n1. e4 *');
- assert.equal(p.text('secretowner_black.pgn https://lichess.org/12345678'),'Player_black.pgn [link hidden]');
+ assert.equal(p.title(game.title,true),'Player – RivalName');
+ assert.equal(p.title('RivalName – SecretOwner',true),'RivalName – Player');
+ assert.equal(p.title('OldUnknownName – RivalName',true),'OldUnknownName – RivalName');
+ assert.equal(p.title('SecretOwner custom saved title',false),'Player custom saved title');
+ assert.equal(p.subtitle('SecretOwner · 2100 · https://lichess.org/@/SecretOwner'),'Player · 2100 · [link hidden]');
+ assert.equal(p.text(game.pgn),'[White "Player"]\n[Black "RivalName"]\n1. e4 *');
+ assert.equal(p.text('secretowner_black.pgn https://lichess.org/12345678'),'Player_black.pgn https://lichess.org/12345678');
  assert.equal(p.text('SecondAccount'),'Player');
+ const tags={White:'RivalName',Black:'SecondAccount',WhiteElo:'2043',BlackElo:'2100',Event:'Club open',Site:'https://lichess.org/12345678'};
+ assert.deepEqual(Object.keys(tags).map(k=>p.field(tags,k)),['RivalName','Player','2043','Hidden','Club open','Hidden']);
+ const other={...tags,Black:'SecretOwner2'};
+ assert.deepEqual(Object.keys(other).map(k=>p.field(other,k)),Object.values(other));
  assert.equal(p.error('Request for SecretOwner failed','Connection unavailable'),'Connection unavailable');
  assert.equal(p.refresh(),false,'unchanged reconnect policy must not rebuild editors');
  config.enabled=false;assert.equal(p.refresh(),true);assert.equal(p.title(game.title,true),game.title);assert.equal(p.text(game.pgn),game.pgn);assert.equal(JSON.stringify(game),before);

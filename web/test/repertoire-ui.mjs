@@ -184,7 +184,7 @@ try {
     await page.getByRole('button',{name:'Repertoires',exact:true}).tap();
     await page.getByRole('img',{name:'Repertoire move',exact:true}).waitFor();
     assert.equal(await page.locator('.repertoire-book-marker').getAttribute('data-square'),'f3');
-    assert.match(await page.locator('.game-title small').innerText(),/2\/2 repertoires/);
+    assert.doesNotMatch(await page.locator('.game-title').innerText(),/repertoires/i);
     await page.screenshot({path:`${output}/transposition-${width}.png`});
     await page.locator('[data-action=settings]').tap();
     assert.equal(await page.locator('.rep-card.checked').count(),2);

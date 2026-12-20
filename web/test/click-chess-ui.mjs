@@ -70,7 +70,7 @@ try { for(const [width,height] of [[360,640],[390,780],[412,844]]) {
     await gesture(uci.slice(2,4),uci.slice(0,2));
     if((await stored()).cursor.length===before.cursor.length) {
       await page.screenshot({path:`${output}/failed-undo-${width}.png`});
-      console.log('Failed undo',uci,await page.locator('.game-title small').textContent(),await page.evaluate(()=>document.querySelector('#board').outerHTML));
+      console.log('Failed undo',uci,await page.locator('.game-title').textContent(),await page.evaluate(()=>document.querySelector('#board').outerHTML));
     }
     assert.deepEqual((await stored()).cursor,before.cursor.slice(0,-1),'drag back restores the parent immediately');
   };

@@ -13,7 +13,7 @@ try{for(const [width,height] of [[360,640],[390,780],[412,844]]){
  const page=await browser.newPage({viewport:{width,height},isMobile:true,hasTouch:true});const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{
   let seq=0;window.__test={requests:[],mutations:[],record:true,fail:false,privacy:localStorage.getItem('privacy')!=='false',saved:localStorage.getItem('study')||'{}'};
-  const secret=/SecretOwner|SecondAccount|RivalName|HiddenHandle/i;
+  const secret=/SecretOwner|SecondAccount/i;
   // Capture every inserted/changed text, not merely the final screenshot; scripts/data are not presentation.
   new MutationObserver(records=>{if(!window.__test.record)return;for(const r of records){
    const scan=node=>{if(node.nodeType===3){if(node.parentElement?.closest('script,style'))return;const s=node.textContent;if(secret.test(s))window.__test.mutations.push(s)}else if(node.nodeType===1){if(node.matches('script,style'))return;for(const n of node.childNodes)scan(n);for(const k of ['title','aria-label','value']){const s=node.getAttribute(k)||'';if(secret.test(s))window.__test.mutations.push(s)}}};
@@ -35,12 +35,12 @@ try{for(const [width,height] of [[360,640],[390,780],[412,844]]){
   };
   window.__game=black=>({id:black?'Private2':'Private1',white:{name:black?'RivalName':'SecretOwner'},black:{name:black?'SecretOwner':'RivalName'},mobile_orientation:black?'black':'white',moves:[...Array.from({length:160},(_,i)=>({uci:['g1f3','g8f6','f3g1','f6g8'][i%4]}))]});
  });
- const noLeak=async()=>{await page.waitForTimeout(20);assert.deepEqual(await page.evaluate(()=>window.__test.mutations),[]);assert.doesNotMatch(await page.locator('body').innerText(),/SecretOwner|SecondAccount|RivalName|HiddenHandle/i)};
+ const noLeak=async()=>{await page.waitForTimeout(20);assert.deepEqual(await page.evaluate(()=>window.__test.mutations),[]);assert.doesNotMatch(await page.locator('body').innerText(),/SecretOwner|SecondAccount/i)};
  await page.goto(`http://127.0.0.1:${server.address().port}`);await page.waitForFunction(()=>!!window.InstinctaZero?.loadArchivedGame);
  for(const black of [false,true]){
   await page.evaluate(async black=>{const pending=window.InstinctaZero.loadArchivedGame(window.__game(black));window.__test.loading=document.querySelector('[data-study-title]').textContent;await pending},black);
-  assert.equal(await page.evaluate(()=>window.__test.loading),black?'Opponent – Player':'Player – Opponent');
-  assert.equal(await page.locator('[data-study-title]').innerText(),black?'Opponent – Player':'Player – Opponent');
+  assert.equal(await page.evaluate(()=>window.__test.loading),black?'RivalName – Player':'Player – RivalName');
+  assert.equal(await page.locator('[data-study-title]').innerText(),black?'RivalName – Player':'Player – RivalName');
   assert.equal(await page.locator('#board-wrap.orientation-'+(black?'black':'white')).count(),1);await noLeak();
  }
  await page.evaluate(()=>window.InstinctaZero.setAnalysisActive(true));await page.waitForFunction(()=>!!window.__test.engine);

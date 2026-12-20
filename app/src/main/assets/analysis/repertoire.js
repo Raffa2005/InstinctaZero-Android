@@ -17,9 +17,20 @@
     try { settings = JSON.parse(native()?.getRepertoireSettings?.() || '{}') || {}; } catch (_) {}
     const contextKey = () => api.key() || 'analysis';
     // Keep explicit per-game choices (including none); new games inherit the last selection.
+    const archived = () => settings._archived || [];
+    const available = () => catalog.filter(rep=>!archived().includes(rep.id));
+    const defaults = () => settings.analysis ?? settings._selected ?? [];
+    function manage(change){
+      const next={...settings,...change};
+      if(native()?.saveRepertoireSettings?.(JSON.stringify(next))===false)
+        throw Error('Could not save your repertoire settings.');
+      settings=next;
+      refresh();
+    }
     const selected = () => {
       const ids = settings[contextKey()] ?? api.course?.() ?? settings._selected ?? settings.analysis ?? [];
-      return Array.isArray(ids) ? ids.filter(id => catalog.some(rep => rep.id === id)) : [];
+      const books=available();
+      return Array.isArray(ids) ? ids.filter(id => books.some(rep => rep.id === id)) : [];
     };
     const focus = () => selected().includes(settings._focus) ? settings._focus : '';
     const visible = () => results.filter(rep => !focus() || rep.id === focus());
@@ -130,19 +141,20 @@
       try { done(typeof raw === 'string' ? JSON.parse(raw) : raw); }
       catch (_) { error = 'The saved repertoire could not be read.'; busy = false; editing = false; api.render(); }
     };
-    function loadCatalog(download = false, openedId = null) {
+    function loadCatalog(download = false, openedId = null, complete = null) {
       busy = download; error = ''; api.render();
-      request({action:'catalog'}, data => {
+      const requestId=request({action:'catalog'}, data => {
         busy = false;
-        if (data.event === 'error') { error = data.message; api.render(); return; }
+        if (data.event === 'error') { error = data.message; api.render(); complete?.(error); return; }
         catalog = data.repertoires || []; catalogReady = true; installed = data.installed;
         lastChange = data.undo || null;
         invalidate();
         if (openedId && catalog.some(rep => rep.id === openedId)) {
-          settings[contextKey()] = [openedId]; settings._selected = [openedId]; settings._focus = openedId; save();
+          if(contextKey()!==openedId){ settings[contextKey()] = [openedId];save(); }
         }
-        refresh();
+        refresh();complete?.();
       }, download);
+      if(!requestId)complete?.(error);
     }
     function refresh() {
       stopLookup();
@@ -188,7 +200,7 @@
       return 'Outside this repertoire';
     }
     function selection() {
-      return catalog.map(rep => {
+      return available().map(rep => {
         const on = selected().includes(rep.id);
         return '<button class="rep-card ' + (on ? 'checked' : '') + '" data-rep-select="' + escape(rep.id) + '" role="checkbox" aria-checked="' + on + '"><span class="rep-check" aria-hidden="true">' + (on ? '✓' : '+') + '</span><span><b>' + escape(rep.name) + '</b><small>' + (rep.side === 'white' ? 'White' : 'Black') + '</small></span></button>';
       }).join('');
@@ -274,8 +286,8 @@
       if (lastChange) content += '<button class="rep-undo-setting" data-rep-action="undo" data-rep-undo-token="' + escape(lastChange.token) + '" aria-label="Undo last repertoire change"' + (editing ? ' disabled' : '') + '><span class="fa" aria-hidden="true">&#xf0e2;</span><span>Undo last repertoire change<small>' + escape(lastChange.label + ' · ' + lastChange.name) + '</small></span></button>';
       if (installed) {
         const count=selected().length;
-        content += '<div class="rep-bulk"><span>'+count+' / '+catalog.length+'</span>'+
-          button('all','Select all',count===catalog.length?'disabled':'')+
+        content += '<div class="rep-bulk"><span>'+count+' / '+available().length+'</span>'+
+          button('all','Select all',count===available().length?'disabled':'')+
           button('none','Clear all',count?'':'disabled')+'</div>'+selection();
         const deleted=visible().flatMap(rep=>(rep.deleted_moves || []).map(move=>({rep,move})));
         if(deleted.length)content+='<div class="rep-section-label">Deleted moves here</div>'+deleted.map(({rep,move})=>button('restore-move','↶ Restore '+escape(move.san)+' · '+escape(rep.name),'data-rep-id="'+escape(rep.id)+'" data-rep-uci="'+escape(move.uci)+'"')).join('');
@@ -365,7 +377,7 @@
       panel.querySelectorAll('[data-rep-action]').forEach(el => el.onclick = () => {
         const action = el.dataset.repAction;
         if(action==='all'||action==='none'){
-          settings[contextKey()]=action==='all'?catalog.map(book=>book.id).slice(0,128):[];
+          settings[contextKey()]=action==='all'?available().map(book=>book.id).slice(0,128):[];
           settings._selected=[...settings[contextKey()]];settings._focus='';save();refresh();return;
         }
         if(action==='delete-move'){adjusting.confirmDelete=true;api.render();return;}
@@ -418,6 +430,10 @@
       beginGame:() => { suspended = true; stopLookup(); results = []; error = ''; expanded = ''; adjusting = commentEditor = null; addedMessage = ''; addedTo = ''; updateMarker(); },
       hasEditorFocus:() => !!commentEditor && !!document.activeElement?.matches?.('[data-rep-comment-input]'),
       beginSettings:() => { adjusting = null; commentEditor = null; help = false; },
+      defaults,archived,
+      setDefaults:ids=>manage({analysis:ids,_selected:ids,_focus:''}),
+      archive:id=>manage({_archived:archived().includes(id)?archived().filter(n=>n!==id):[...archived(),id]}),
+      download:()=>new Promise((resolve,reject)=>loadCatalog(true,null,problem=>problem?reject(Error(problem)):resolve())),
       side:id=>catalog.find(r=>r.id===id)?.side,
       openLibrary:id => { api.tab(); if(id) loadCatalog(false,id); }, isLibrary:() => false, back:() => {
         if(commentEditor)commentEditor=null;

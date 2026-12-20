@@ -161,8 +161,39 @@
       if(!setup.hidden){picker.back();return true;}
       return false;
     }
+    function present(title,...items){
+      const box=element('div','');
+      dialog.setAttribute('aria-label',title);
+      box.append(element('strong',title),...items,action('Cancel',()=>dialog.close()));
+      dialog.replaceChildren(box);
+      if(!dialog.open)dialog.showModal();
+    }
+    function option(label,fn){
+      return action(label,()=>{dialog.close();return fn();});
+    }
+    function offerPaste(){
+      const kind=bridge()?.clipboardChess?.();
+      if(kind!=='pgn' && kind!=='fen')return;
+      const status=element('p',''), epoch=generation;
+      present(kind==='fen'?'Position on clipboard':'PGN on clipboard',status,
+        action(kind==='fen'?'Paste position':'Open PGN',async()=>{
+          try{
+            const data=await call({action:'paste',kind});
+            if(!dialog.open || epoch!==generation)return;
+            if(data.fen){
+              if(!api.pasteFen(data.fen))throw Error();
+            }else if(data.count===1){
+              await open({file:data.file,rep:data.rep,n:1,count:1,courseName:data.name});
+            }else{
+              home=true;
+              show({type:'list',...data},false);
+            }
+            dialog.close();
+          }catch(_){status.textContent='Could not read the copied '+kind.toUpperCase()+'.';}
+        }));
+    }
     function sharing(q){
-      const box=element('div',''),status=element('p','');
+      const status=element('p','');
       async function send(what){
         if(!dialog.open)return;
         try{
@@ -172,21 +203,27 @@
           if(result.exported)message('PGN saved.');
         }catch(e){status.textContent=e.message;}
       }
-      box.append(element('strong','Share PGN'));
-      if(privacy.enabled)box.append(element('p','Includes original names and comments, even in privacy mode.'));
-      box.append(status,action('Copy PGN',()=>send('copy')),action('Share PGN…',()=>send('share')),
-        action('Save file…',()=>send('export')),action('Cancel',()=>dialog.close()));
-      dialog.replaceChildren(box);dialog.showModal();
+      const warning=privacy.enabled?[element('p','Original names and comments are included.')]:[];
+      present('Share PGN',...warning,status,action('Copy PGN',()=>send('copy')),
+        action('Share PGN…',()=>send('share')),action('Save file…',()=>send('export')));
     }
     function list(box,items,make){
-      let next=0;
+      const at=page?.last?items.findIndex(i=>itemKey(i)===page.last):-1;
+      let first=Math.max(0,at-25),next=first;
+      if(first){
+        const earlier=action('Earlier chapters',()=>{
+          const end=first;first=Math.max(0,end-60);
+          for(let i=end-1;i>=first;i--)earlier.after(make(items[i],i));
+          if(!first)earlier.remove();
+        });
+        box.append(earlier);
+      }
       const more=action('Show more',()=>{
         more.remove();
         draw();
       });
       function draw(){
-        const last=next===0 && page?.last?items.findIndex(i=>itemKey(i)===page.last):-1;
-        const end=Math.min(items.length,next+(next===0?Math.max(60,page?.shown || 0,last+1):60));
+        const end=Math.min(items.length,next+60);
         for(;next<end;next++)box.append(make(items[next],next));
         if(page)page.shown=next;
         if(next<items.length)box.append(more);
@@ -309,7 +346,7 @@
       return {action:'search',fen:q.fen || api.fen(),near:!!q.near,rep:q.rep,file:q.file,analyses:!!q.analyses};
     }
     function gameName(item){
-      const player=side=>[item[side],item[side+'Elo']?'('+item[side+'Elo']+')':''].join(' ').trim();
+      const player=side=>[item[side],item[side+'Elo'] && !privacy.linked(item[side])?'('+item[side+'Elo']+')':''].join(' ').trim();
       const names=['White','Black'].map(player).filter(Boolean).join(' – ');
       const generic=['White','Black'].every(k=>/^(player|opponent|white|black|unknown|\?)?$/i.test(item[k] || ''));
       const title=generic || !names || !item.name.includes(item.White || names)?item.name:names;
@@ -361,7 +398,7 @@
       const byNumber=new Map(matches?.hits.map(hit=>[hit.n,hit]));
       rows=source.filter(item=>!matches || byNumber.has(item.n)).map(item=>({
         ...byNumber.get(item.n),...item,file,rep,count:source.length,courseName:q.name,
-        search:clean(privacy.text(Object.values(item).join(' ')))
+        search:clean(Object.keys(item).map(k=>privacy.field(item,k)).join(' '))
       }));
       filter();
     }
@@ -404,6 +441,99 @@
           card.append(mark(board,item),dismiss);grid.append(card);
         }
       }
+    }
+    function manageBooks(q,books,body,status){
+      const manager=api.manager();
+      const board=id=>{begin();close();api.repertoire(id);};
+      const searchBox=input('Search repertoires',q.text,value=>{q.text=value;draw();});
+      const filters=element('div','','book-filters'),items=element('div','');
+      const more=action('•••',()=>present('Repertoires',
+        option('Update from PC',download),
+        option('Backups & restore',()=>bridge().openRepertoireBackups()),
+        option('Archived repertoires',()=>{q.text=searchBox.value='';q.filter='archived';draw();})));
+      more.setAttribute('aria-label','Library options');
+      const toolbar=element('div','','database-top');toolbar.append(searchBox,more);
+      const openBoard=action('Repertoire board',()=>board(null));
+      const create=action('+ New repertoire',()=>show({type:'newBook',name:'New repertoire'}));
+      const defaults=element('div','','book-defaults');
+      body.append(controls(openBoard,create),toolbar,filters,defaults,items);
+      async function download(){
+        if(q.busy)return;
+        status.textContent='Updating from PC…';q.busy=true;
+        try{
+          await manager.download();
+          if(page===q && !host.hidden){begin();await show(q,false);}
+        }finally{q.busy=false;}
+      }
+      function rename(book){
+        const name=input('Repertoire name',privacy.text(book.name)===book.name?book.name:'',()=>{});
+        name.type='text';name.maxLength=80;
+        const feedback=element('p','');
+        present('Rename repertoire',name,feedback,action('Save',async()=>{
+          if(!name.value.trim()){feedback.textContent='Enter a name.';return;}
+          try{
+            await call({action:'rename',rep:book.id,name:name.value.trim()});
+            api.catalog();dialog.close();begin();show(q,false);
+          }catch(_){feedback.textContent='Could not rename this repertoire.';}
+        }));
+        name.focus();name.select();
+      }
+      function actions(book,query,hidden){
+        present(privacy.text(book.name),
+          ...(!hidden?[option('Open board with this book',()=>board(book.id))]:[]),
+          option('Browse chapters',()=>show(query)),
+          option('Share PGN…',()=>sharing(query)),
+          ...(book.local?[action('Rename…',()=>rename(book))]:[]),
+          option(hidden?'Restore repertoire':'Archive repertoire',()=>{
+            manager.archive(book.id);
+            if(hidden && !manager.archived().length)q.filter='';
+            draw();
+          }));
+      }
+      function draw(){
+        const hidden=q.filter==='archived',archived=new Set(manager.archived());
+        const ids=new Set(manager.defaults());
+        const live=books.filter(book=>!archived.has(book.id));
+        const count=live.filter(book=>ids.has(book.id)).length;
+        filters.replaceChildren();items.replaceChildren();defaults.replaceChildren();
+        for(const [key,name] of [['','All'],['white','White'],['black','Black'],['archived','Archived']]){
+          if(key==='archived' && !archived.size && !hidden)continue;
+          const filter=action(name,()=>{q.filter=key;draw();});
+          filter.setAttribute('aria-pressed',String((q.filter || '')===key));filters.append(filter);
+        }
+        const query=(q.text || '').trim().toLocaleLowerCase();
+        const matches=books.filter(book=>archived.has(book.id)===hidden &&
+          (!q.filter || hidden || q.filter===book.side) && privacy.text(book.name).toLocaleLowerCase().includes(query));
+        const toggle=group=>{
+          const all=group.every(book=>ids.has(book.id));
+          for(const book of group)if(all)ids.delete(book.id);else ids.add(book.id);
+          manager.setDefaults([...ids]);draw();
+        };
+        if(!hidden && live.length){
+          defaults.append(element('span',count+' on by default'));
+          if(matches.length)defaults.append(action(matches.every(book=>ids.has(book.id))?'Clear shown':'Select shown',()=>toggle(matches)));
+        }
+        for(const book of matches){
+          const name=privacy.text(book.name);
+          const query={type:'list',rep:book.id,name:book.name};
+          const line=element('div','','manager-row');
+          if(!hidden){
+            const tick=action(ids.has(book.id)?'✓':'',()=>toggle([book]),'book-check');
+            tick.setAttribute('role','checkbox');tick.setAttribute('aria-label',name+' on by default');
+            tick.setAttribute('aria-checked',String(ids.has(book.id)));line.append(tick);
+          }
+          const label=action(name,()=>show(query),'book-name');
+          const origin=book.local?'Phone':'PC';
+          label.append(element('small',(book.side==='black'?'Black':'White')+' · '+book.count+
+            (book.count===1?' chapter':' chapters')+' · '+origin));
+          const options=action('•••',()=>actions(book,query,hidden),'book-options');
+          options.setAttribute('aria-label','Manage '+name);
+          line.append(label,options);items.append(mark(line,query));
+        }
+        if(!books.length)items.append(action('Download from PC',download));
+        else if(!matches.length)items.append(element('p',hidden?'No archived repertoires.':'No matching repertoires.'));
+      }
+      draw();
     }
     async function show(next,push=true){
       if(push && page){
@@ -465,7 +595,7 @@
               const file=source || await call({action:'import'});
               if(seq!==generation || !file.file)return;
               status.textContent='Creating repertoire…';
-              const linked=await call({action:'link',file:file.file,side});
+              const linked=file.rep?file:await call({action:'link',file:file.file,side});
               api.catalog();
               if(seq!==generation)return;
               if(stack.at(-1)?.type==='newBook')stack.pop();
@@ -488,14 +618,7 @@
             if(seq===generation && file.file)show({type:'list',...file});
           },'accent');
           if(q.type==='books'){
-            body.append(row('\uf279','Repertoire board','',()=>{begin();close();api.repertoire(null);}));
-            body.append(action('New repertoire',()=>show({type:'newBook',name:'New repertoire'}),'accent'));
-            for(const rep of data.books){
-              const query={type:'list',rep:rep.id,name:rep.name};
-              body.append(mark(row('\uf02d',rep.name,(rep.side==='black'?'Black':'White')+' · '+(rep.file || 'On this phone'),
-                ()=>show(query)),query));
-            }
-            body.append(row('\uf013','Manage books & backups','',()=>bridge().openRepertoireLibrary()));
+            manageBooks(q,data.books,body,status);
           }else if(q.type==='history'){
             previews(body,data);
             if(!data.boards.length)status.textContent='No saved analyses or recent sidelines.';
@@ -507,7 +630,7 @@
         }
         if(seq===generation){
           body.scrollTop=q.scroll || 0;
-          body.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'});
+          body.querySelector('[aria-current]')?.scrollIntoView({block:q.center?'center':'nearest'});
         }
       }catch(e){if(seq===generation)message(e.message);}
     }
@@ -517,7 +640,8 @@
       parents.length=stack.length=0;page=sequence=origin=null;home=false;
       if(!host.hidden)close();
     }
-    return {received,call,back,clear,open,dismiss,
+    return {received,call,back,clear,open,dismiss,offerPaste,
+      title:(name,course)=>present(name,...(course?[option('Show in course',course)]:[])),
       visible:()=>!host.hidden,
       fromManager:()=>{if(!host.hidden){begin();nativeBoard=true;close();}},
       reload:()=>{
@@ -529,13 +653,15 @@
         const item=sequence?.[index+by];
         if(item)await open(item,sequence,index+by);
       },
-      enter:(type,fromHome=false)=>{
+      enter:(type,fromHome=false,course=null)=>{
         if(!api.save())return;
         if(type==='share')return sharing({slot:api.slot()});
         if(fromHome)clear();
         else parents.push({page,stack:[...stack],sequence,index,origin,home});
         origin=api.origin();
         sequence=null;index=-1;home=fromHome;stack.length=0;
+        if(course)return show({type:'list',file:course.file,rep:course.rep,name:course.name || 'Course',
+          last:itemKey(course),center:true},false);
         show({type,name:({books:'Repertoires',history:'History',save:'Save analysis',search:'Find position',share:'Share PGN'})[type]},false);
       }};
   };

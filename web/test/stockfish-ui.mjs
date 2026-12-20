@@ -78,9 +78,11 @@ try {
     await page.waitForFunction(()=>document.querySelector('#preview-pv input').max==='32',null,{timeout:3000});
     assert.equal(await slider.inputValue(),'5');
     assert.equal(await page.evaluate(()=>window.saved.cursor.length),1);
+    assert.ok(await page.locator('#board piece').first().evaluate(p=>Number(getComputedStyle(p).opacity)<1));
     await slider.fill('32');
     await page.locator('[data-keep]').tap();
     await page.waitForFunction(()=>window.saved.cursor.length===33,null,{timeout:1500});
+    assert.equal(await page.locator('[data-tab="engine"].selected').count(),1);
     await page.evaluate(()=>window.InstinctaZero.setAnalysisActive(false));
     assert.deepEqual(errors,[]);await page.close();console.log(model+': real local MultiPV, arrows and navigation passed');
   }

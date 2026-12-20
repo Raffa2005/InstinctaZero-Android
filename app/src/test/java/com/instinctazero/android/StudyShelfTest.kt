@@ -30,6 +30,21 @@ class StudyShelfTest {
         assertTrue(suggestions().contains("c2c4"))
     }
 
+    @Test fun clipboardAndExistingCourses() {
+        val ctx=RuntimeEnvironment.getApplication()
+        val studies=StudyDatabase(ctx.filesDir,ctx.getSharedPreferences("clip",Context.MODE_PRIVATE))
+        val shelf=StudyShelf(studies,RepertoireStore(ctx),ctx.cacheDir)
+        assertNull(StudyShelf.clipboard("1. Hello"))
+        assertEquals("fen",StudyShelf.clipboard(RepertoireStore.START_POSITION)?.first)
+        val pgn="1.e4 c5 (1...e5) *"
+        assertEquals("pgn",StudyShelf.clipboard(pgn)?.first)
+        val file=shelf.importFile("Test.pgn",pgn.reader()).getString("file")
+        studies.open().use { it.execSQL("DELETE FROM course_sources WHERE file=?",arrayOf(file)) }
+        assertEquals(file,shelf.importFile("Test.pgn",pgn.reader()).getString("file"))
+        assertEquals(file,shelf.importFile("Renamed.pgn",pgn.reader()).getString("file"))
+        assertNotEquals(file,shelf.importFile("Test.pgn","1.e4 e5 *".reader()).getString("file"))
+    }
+
     @Test fun chapterRoundTripSearchAndLink() {
         val ctx=RuntimeEnvironment.getApplication()
         val studies=StudyDatabase(ctx.filesDir,ctx.getSharedPreferences("shelf",Context.MODE_PRIVATE))

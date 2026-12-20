@@ -64,7 +64,7 @@ class AccountPrivacyTest {
             File(folder,"$name-$width.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG,100,it) };bitmap.recycle()
         }
     }
-    private fun privateText(view: View) { assertFalse(text(view),Regex("SecretOwner|SecondAccount|RivalName|2101|1987|PrivateDevice",RegexOption.IGNORE_CASE).containsMatchIn(text(view))) }
+    private fun privateText(view: View) { assertFalse(text(view),Regex("SecretOwner|SecondAccount",RegexOption.IGNORE_CASE).containsMatchIn(text(view))) }
     @Before fun setup() {
         context.getSharedPreferences("display_privacy",Context.MODE_PRIVATE).edit().clear().commit()
         PrivacyBridgeShadow.state=JSONObject("""{"paired":true,"accountUsername":"SecretOwner","deviceName":"PrivateDevice","availableAccounts":[{"username":"SecretOwner"},{"username":"SecondAccount"}]}""")
@@ -75,7 +75,7 @@ class AccountPrivacyTest {
         val saved=context.getSharedPreferences("privacy_test_game",Context.MODE_PRIVATE);val raw="[White \"SecretOwner\"] 1. e4 *"
         saved.edit().putString("pgn",raw).commit()
         assertFalse(p.enabled);p.remember("SecretOwner","SecondAccount");assertTrue(p.setEnabled(true))
-        assertEquals("Player",p.account("SecretOwner"));assertEquals("Opponent",p.player("RivalName","SecretOwner"));assertEquals("Player",p.player("secretowner","SecretOwner"))
+        assertEquals("Player",p.account("SecretOwner"));assertEquals("RivalName",p.player("RivalName","SecretOwner"));assertEquals("Player",p.player("secretowner","SecretOwner"))
         val reopened=AccountPrivacy(prefs);assertTrue(reopened.enabled)
         assertEquals("Player_black.pgn [link hidden]",reopened.text("SecretOwner_black.pgn https://lichess.org/@/SecondAccount"))
         assertEquals("Retry",reopened.message("UnknownSecret http://lichess.org/game","Retry"))
@@ -97,9 +97,9 @@ class AccountPrivacyTest {
         val payload=JSONObject().put("account","SecretOwner").put("games",games).put("total",2);val original=payload.toString()
         activity.onArchivePayload(payload,null);call(activity,"showGamesScreen");snapshot(root(activity),"privacy-games");privateText(root(activity))
         val list=views(root(activity)).filterIsInstance<ListView>().single();val adapter=list.adapter
-        val first=adapter.getView(0,null,list);assertTrue(text(first).contains("Player  ⚔  Opponent"));assertFalse(field(views(first).filterIsInstance<GameThumbnailView>().single(),"blackAtBottom") as Boolean)
-        val recycled=adapter.getView(1,first,list);assertSame(first,recycled);privateText(recycled);assertTrue(text(recycled).contains("Opponent  ⚔  Player"));assertTrue(field(views(recycled).filterIsInstance<GameThumbnailView>().single(),"blackAtBottom") as Boolean)
-        assertTrue(text(recycled).contains("Opponent resigned. You won."))
+        val first=adapter.getView(0,null,list);assertTrue(text(first).contains("Player  ⚔  RivalName"));assertTrue(text(first).contains("—    ⚔    1987"));assertFalse(field(views(first).filterIsInstance<GameThumbnailView>().single(),"blackAtBottom") as Boolean)
+        val recycled=adapter.getView(1,first,list);assertSame(first,recycled);privateText(recycled);assertTrue(text(recycled).contains("RivalName  ⚔  Player"));assertTrue(text(recycled).contains("2101    ⚔    —"));assertTrue(field(views(recycled).filterIsInstance<GameThumbnailView>().single(),"blackAtBottom") as Boolean)
+        assertTrue(text(recycled).contains("RivalName resigned. You won."))
         recycled.performClick();assertEquals("Game0002",PrivacyBridgeShadow.loaded);assertEquals(original,payload.toString())
         activity.onArchivePayload(null,"SecretOwner failed https://lichess.org/@/SecretOwner");privateText(root(activity))
         call(activity,"showProfileScreen");views(root(activity)).filterIsInstance<Switch>().single().isChecked=false

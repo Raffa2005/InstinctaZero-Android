@@ -24,6 +24,7 @@ internal class StudyDatabase(private val folder:File,private val legacy:SharedPr
         execSQL("CREATE TRIGGER IF NOT EXISTS forget_details AFTER DELETE ON moves BEGIN DELETE FROM details WHERE slot=old.slot AND id=old.id; END")
         execSQL("CREATE TABLE IF NOT EXISTS shelf(slot TEXT PRIMARY KEY,stamp INTEGER,label TEXT,pinned INTEGER)")
         execSQL("CREATE TABLE IF NOT EXISTS courses(id TEXT PRIMARY KEY,name TEXT,chapters INTEGER,rep TEXT)")
+        execSQL("CREATE TABLE IF NOT EXISTS course_sources(digest TEXT PRIMARY KEY,file TEXT NOT NULL)")
     }
     private fun slot(state:JSONObject)=state.optString("workspace").takeIf { validSlot(it) }
         ?: if(state.optBoolean("editedPosition"))"position" else "study"
@@ -75,17 +76,20 @@ internal class StudyDatabase(private val folder:File,private val legacy:SharedPr
         db.beginTransactionNonExclusive()
         try {
         val slot=requested ?: if(source)"study" else db.rawQuery("SELECT slot FROM active",null).use {it.moveToFirst();it.getString(0)}
+        readBoard(db,slot)?.toString() ?: "{}"
+        } finally {db.endTransaction()}
+    }
+    internal fun readBoard(db:SQLiteDatabase,slot:String):JSONObject? {
         val result=db.rawQuery("SELECT metadata,revision FROM boards WHERE slot=?",arrayOf(slot)).use {
             if(!it.moveToFirst())return@use null
             JSONObject(it.getString(0)).put("revision",it.getLong(1))
-        } ?: return@use "{}"
+        } ?: return null
         val nodes=JSONArray()
         db.rawQuery("SELECT m.id,m.parent,m.ordinal,m.uci,d.notes,d.fen,d.san FROM moves m LEFT JOIN details d ON d.slot=m.slot AND d.id=m.id WHERE m.slot=? ORDER BY m.parent,m.ordinal",arrayOf(slot)).use {rows ->
             while(rows.moveToNext())nodes.put(JSONObject().put("id",rows.getInt(0)).put("p",rows.getInt(1)).put("o",rows.getInt(2)).put("u",rows.getString(3))
                 .put("note",rows.getString(4)).put("fen",rows.getString(5)).put("san",rows.getString(6)))
         }
-        result.put("nodes",nodes).toString()
-        } finally {db.endTransaction()}
+        return result.put("nodes",nodes)
     }
     @Synchronized fun revision(edited:Boolean,requested:String?=null):Long=open().use {db ->
         prepare(db)

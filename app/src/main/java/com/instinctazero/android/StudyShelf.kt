@@ -2,6 +2,9 @@ package com.instinctazero.android
 
 import android.database.sqlite.SQLiteDatabase
 import java.io.Reader
+import java.io.File
+import java.security.DigestOutputStream
+import java.security.MessageDigest
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -9,13 +12,83 @@ import org.json.JSONObject
 /** All file parsing, projection, export and position search run off the UI thread.
  * Source files are read-only. The editable PGN is a view of the same moves and notes
  * that the board saves, not a second file that can drift out of date. */
-internal class StudyShelf(private val studies:StudyDatabase,private val books:RepertoireStore) {
+internal class StudyShelf(private val studies:StudyDatabase,private val books:RepertoireStore,private val cacheDir:File?=null) {
+    companion object {
+        // Only a chess-specific clipboard offer crosses the bridge before consent.
+        fun clipboard(raw:String):Pair<String,String>? {
+            val text=raw.trim().removePrefix("\uFEFF").trimStart()
+            if(text.isEmpty())return null
+            if(text.length<=200 && text.count { it=='/' }==7) {
+                val fields=text.split(Regex("\\s+"))
+                val board=fields.first()
+                if(board.count { it=='K' }==1 && board.count { it=='k' }==1) {
+                    val fen=runCatching { PositionFen.checked(if(fields.size==4)"$text 0 1" else text) }.getOrNull()
+                    if(fen!=null)return "fen" to fen
+                }
+            }
+            val start=text.take(1024)
+            if(Regex("""^(?:\[\w+\s+"[^"\r\n]*"\s*]|\d+\.{1,3}\s*(?:[KQRBN]?[a-h1-8]?x?[a-h][1-8]|[O0]-[O0]))""").containsMatchIn(start))
+                return "pgn" to raw
+            return null
+        }
+    }
+
     private fun id()=UUID.randomUUID().toString().replace("-","")
     private fun <T> write(block:(SQLiteDatabase)->T):T=studies.open().use { db ->
         db.beginTransaction()
         try { block(db).also { db.setTransactionSuccessful() } } finally { db.endTransaction() }
     }
-    fun importFile(name:String,reader:Reader):JSONObject=write { db ->
+    // Fingerprint the original stream, never the editable board or filename. A
+    // private spool bounds memory and avoids re-opening a changing content URI.
+    fun importFile(name:String,reader:Reader):JSONObject {
+        val temp=File.createTempFile("course-", ".tmp",cacheDir)
+        try {
+            val sha=MessageDigest.getInstance("SHA-256")
+            DigestOutputStream(temp.outputStream().buffered(),sha).writer().use { reader.copyTo(it) }
+            val key=android.util.Base64.encodeToString(sha.digest(),android.util.Base64.NO_WRAP)
+            val previous=studies.open().use { db ->
+                db.rawQuery("SELECT file FROM course_sources WHERE digest=?",arrayOf(key)).use {
+                    if(it.moveToFirst())it.getString(0) else null
+                }
+            }
+            val match=previous ?: legacyMatch(name,temp)
+            if(match!=null)return write { db ->
+                db.execSQL("INSERT OR IGNORE INTO course_sources VALUES(?,?)",arrayOf(key,match))
+                db.rawQuery("SELECT name,chapters,rep FROM courses WHERE id=?",arrayOf(match)).use {
+                    check(it.moveToFirst())
+                    JSONObject().put("file",match).put("name",it.getString(0)).put("count",it.getInt(1))
+                        .put("rep",it.getString(2)).put("existing",true)
+                }
+            }
+            return temp.bufferedReader().use { insertCourse(name,it,key) }
+        }finally{temp.delete()}
+    }
+
+    // Older versions kept no input fingerprint. Only adopt a previous copy if
+    // its actual headers, annotations and entire variation tree still agree.
+    private fun legacyMatch(name:String,input:File):String?=studies.open().use { db ->
+        val candidates=
+            db.rawQuery("SELECT id,chapters FROM courses WHERE name=? AND id NOT IN (SELECT file FROM course_sources) ORDER BY rep IS NULL,rowid DESC",arrayOf(name.take(180))).use { r ->
+                buildList { while(r.moveToNext())add(r.getString(0) to r.getInt(1)) }
+            }
+            .toMutableList()
+        if(candidates.isEmpty())return@use null
+        var n=0
+        input.bufferedReader().use { source ->
+            Chapter.read(source){ chapter ->
+                n++
+                if(candidates.isNotEmpty()){
+                    val expected=buildString { chapter.write(this) }
+                    candidates.removeAll { (id,count) ->
+                        n>count || buildString { fromBoard("pgn:$id:$n",db).write(this) }!=expected
+                    }
+                }
+            }
+        }
+        candidates.firstOrNull { it.second==n }?.first
+    }
+
+    private fun insertCourse(name:String,reader:Reader,digest:String):JSONObject=write { db ->
         val file=id()
         var count=0
         val move=db.compileStatement("INSERT INTO moves VALUES(?,?,?,?,?)")
@@ -36,6 +109,7 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
         }finally {move.close();detail.close()}
         require(count>0)
         db.execSQL("INSERT INTO courses VALUES(?,?,?,NULL)",arrayOf(file,name.take(180),count))
+        db.execSQL("INSERT INTO course_sources VALUES(?,?)",arrayOf(digest,file))
         JSONObject().put("file",file).put("name",name).put("count",count)
     }
     private fun snapshot(slot:String,label:String):JSONObject=write { db ->
@@ -64,7 +138,7 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
 
     private fun library(section:String)=studies.open().use { db ->
         val files=JSONArray()
-        if(section!="history" && section!="books")db.rawQuery("SELECT id,name,chapters,rep FROM courses ORDER BY rowid DESC",null).use { r ->
+        if(section!="history")db.rawQuery("SELECT id,name,chapters,rep FROM courses ORDER BY rowid DESC",null).use { r ->
             while(r.moveToNext())files.put(JSONObject().put("file",r.getString(0)).put("name",r.getString(1))
                 .put("count",r.getInt(2)).put("rep",r.getString(3)))
         }
@@ -81,7 +155,25 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
             }
         }
         JSONObject().put("files",files).put("boards",boards).also {
-            if(section!="history" && section!="link")it.put("books",books.catalog().getJSONArray("repertoires"))
+            if(section!="history" && section!="link") {
+                val list=books.catalog().getJSONArray("repertoires")
+                if(section=="books" && list.length()>0) {
+                    val counts=mutableMapOf<String,Int>()
+                    books.librarySource().use { source ->
+                        if(source.rawQuery("SELECT 1 FROM sqlite_master WHERE name='games'",null).use { r->r.moveToFirst() })
+                            source.rawQuery("SELECT repertoire_id,count(*) FROM games GROUP BY repertoire_id",null).use { r->
+                                while(r.moveToNext())counts[r.getString(0)]=r.getInt(1)
+                            }
+                    }
+                    for(i in 0 until files.length())files.getJSONObject(i).also { f ->
+                        if(f.has("rep"))counts[f.getString("rep")]=f.getInt("count")
+                    }
+                    for(i in 0 until list.length())list.getJSONObject(i).also { book ->
+                        book.put("count",counts[book.getString("id")] ?: 1)
+                    }
+                }
+                it.put("books",list)
+            }
         }
     }
     private fun preview(db:SQLiteDatabase,slot:String,meta:JSONObject):String {
@@ -97,8 +189,8 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
         }
         return fen
     }
-    private fun fromBoard(slot:String):Chapter {
-        val state=JSONObject(studies.current(requested=slot))
+    private fun fromBoard(slot:String,db:SQLiteDatabase?=null):Chapter {
+        val state=if(db==null)JSONObject(studies.current(requested=slot)) else requireNotNull(studies.readBoard(db,slot))
         val chapter=Chapter(state.optJSONObject("headers") ?: JSONObject().put("Event",state.optString("title")),state.getString("initialFen"))
         chapter.start.comment=state.optString("rootNote")
         val map=mutableMapOf(0 to chapter.start)
@@ -134,7 +226,7 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
             db.rawQuery("SELECT name,chapters FROM courses WHERE id=? AND rep IS NULL",arrayOf(file)).use { rows ->
                 require(rows.moveToFirst())
                 for(i in 1..rows.getInt(1)){
-                    val chapter=fromBoard("pgn:$file:$i")
+                    val chapter=fromBoard("pgn:$file:$i",db)
                     val start=RepertoireStore.position(chapter.initial)
                     if(i==1)root=start
                     require(start==root) { "A repertoire needs a common starting position." }
@@ -403,6 +495,10 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
         require(slot.isEmpty() || StudyDatabase.validSlot(slot))
         return when(q.getString("action")){
             "library" -> library(q.optString("section"))
+            "rename" -> {
+                require(rep.isNotBlank())
+                books.saveRepertoire(JSONObject().put("id",rep).put("name",q.getString("name")))
+            }
             "close" -> write { db ->
                 db.execSQL("UPDATE shelf SET stamp=-1 WHERE slot=? AND pinned=0",arrayOf(slot))
                 JSONObject().put("closed",true)
