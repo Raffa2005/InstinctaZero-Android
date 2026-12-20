@@ -528,10 +528,10 @@
     return [cursor===root ? studyContext.rootNote : note(cursor).after,...cursor.children.map(n=>note(n).before)].filter(Boolean);
   }
   function showBoardNotes(){
-    return !trainingOrigin || tab==='repertoire' || practice.atEnd || (tab==='progress' && !!practice.studyNote());
+    return !trainingOrigin || tab==='repertoire' || practice.atPause || (tab==='progress' && !!practice.studyNote());
   }
   function needsRepertoire(){
-    return !trainingOrigin || tab==='repertoire' || practice.atEnd || !!practice.studyNote() || practice.exploring();
+    return !trainingOrigin || tab==='repertoire' || practice.atPause || !!practice.studyNote() || practice.exploring();
   }
   function refreshBoardNotes(){
     if(needsRepertoire())repertoirePanel?.refresh();
@@ -1361,7 +1361,7 @@
       if(next!==tab)practice.pause();
       if(next==='info'){practice.choose();return;}
       if(tab==='engine' && next!==tab){resetTransport();clearEngine('idle');}
-      if(next!=='repertoire' && !practice.atEnd)repertoireMarker.hidden=true;
+      if(next!=='repertoire' && !practice.atPause)repertoireMarker.hidden=true;
     }
     if (gameLoading) { if(['info','moves','engine','book','repertoire'].includes(next))gameLoading.tab = next;return; }  if (repertoirePanel && repertoirePanel.isLibrary() && next !== 'repertoire') repertoirePanel.back(); if (!(trainingOrigin && next==='progress') && !['info','moves','engine','book','repertoire'].includes(next)) return; if (tab === 'book' && next !== 'book') cancelBookRequest(); const refreshBook = panelView === 'bookSettings' && bookSettingsDirty; switchPanel(next); panelView = null; variationTarget = null; tab = next; if(trainingOrigin)renderArrows(engine.lines); if(trainingOrigin && tab==='engine')scheduleAnalysis(false,true); document.querySelectorAll('.tabs [data-tab]').forEach(item => item.classList.toggle('selected', item.dataset.tab === tab)); renderPanel(); scheduleStudySave(); if (tab === 'repertoire' && repertoirePanel) repertoirePanel.refresh(); if (tab === 'book' || refreshBook) { bookSettingsDirty = false; if (tab === 'book') requestBook(); } }
   function stopActiveNavigation() { if (activeNavigationStop) activeNavigationStop(); }
@@ -1422,7 +1422,6 @@
   repertoirePanel = window.createRepertoirePanel ? window.createRepertoirePanel({
     isActive:() => analysisActive && !gameLoading && !editingPosition(),
     trainingIds:()=>trainingOrigin?practice.ids:null,
-    trainingEnd:()=>trainingOrigin && practice.atEnd,
     studyNote:()=>trainingOrigin && tab==='repertoire'?practice.studyNote():null,
     trainingEdited:kind=>{if(trainingOrigin)practice.edited(kind);},
     key:() => studyContext.gameId || studyContext.course?.rep || (studyContext.repertoireId && 'board:'+studyContext.repertoireId),
@@ -1499,7 +1498,7 @@
     privateText:privacy.text,current:()=>cursor,uci:moveUci,tab:()=>tab,
     atStart:()=>cursor===root && root.fen===START_FEN,fen:()=>repertoireContext().fen,
     study:()=>setTab('repertoire'),
-    lessonNotes:repertoirePanel.lessonNotes,
+    lessonNotes:repertoirePanel.lessonNotes,atBookEnd:repertoirePanel.atBookEnd,
     studyActions:()=>privacy.html(repertoirePanel.studyActions()),
     bindActions:()=>repertoirePanel.bind(panel),
     stats:()=>setTab('progress'),panel,showStats:()=>tab==='progress' && !panelView,arrows:()=>renderArrows(engine.lines),refresh:refreshBoardNotes,

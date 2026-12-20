@@ -78,9 +78,10 @@ class RepertoireReentryTest {
     @Test fun explicitInformationalEdgeAndInactiveDestinationAreNeverPromoted() {
         SQLiteDatabase.openDatabase(source.path,null,0).use { db -> line(db,played+"g8f6",200,true) };install()
         val bridge=moves(result()).single { it.getString("uci")=="g8f6" }
-        assertEquals("info-transposition",arrival())
+        assertEquals("refutation",arrival())
         assertFalse(bridge.getBoolean("theory"));assertEquals("refutation",bridge.getString("kind"))
-        assertTrue(result().getBoolean("end_of_line"))
+        assertFalse(result().getBoolean("end_of_line"))
+        assertFalse(store.markers(request()).getJSONArray("results").getJSONObject(0).getBoolean("end_of_line"))
         SQLiteDatabase.openDatabase(source.path,null,0).use { db -> db.execSQL("DELETE FROM nodes WHERE id>=200");db.execSQL("UPDATE nodes SET theory=0,kind='analysis' WHERE id>=104") };install()
         assertFalse(moves(result()).any { it.getString("uci")=="g8f6" })
     }
@@ -101,10 +102,14 @@ class RepertoireReentryTest {
         val ctx=RuntimeEnvironment.getApplication()
         source.copyTo(File(ctx.filesDir,"mobile_repertoire.sqlite"),overwrite=true)
         val old=LegacyRepertoireStore(ctx)
-        assertEquals(UnifiedRepertoireDatabase.canonical(old.lookup(request())),UnifiedRepertoireDatabase.canonical(store.lookup(request())))
-        // Even malformed source rows marked active cannot count as playable continuations.
+        val legacy=old.lookup(request())
+        // The current format also reports per-move warnings and personal labels.
+        moves(legacy.getJSONArray("results").getJSONObject(0)).forEach { it.put("badChoice",false).put("personalLabel","") }
+        assertEquals(UnifiedRepertoireDatabase.canonical(legacy),UnifiedRepertoireDatabase.canonical(store.lookup(request())))
+        // Remove the visible continuation. Malformed rows marked active still cannot count.
         SQLiteDatabase.openDatabase(source.path,null,0).use {db ->
-            db.execSQL("UPDATE nodes SET theory=0 WHERE id>=100 AND id<9000")
+            db.execSQL("DELETE FROM nodes WHERE id>=200 AND id<9000")
+            db.execSQL("UPDATE nodes SET theory=0 WHERE id>=100 AND id<200")
             db.execSQL("UPDATE nodes SET theory=1 WHERE id>=9000")
         };install()
         assertTrue(result().getBoolean("end_of_line"))

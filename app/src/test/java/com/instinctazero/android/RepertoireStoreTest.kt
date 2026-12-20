@@ -662,17 +662,17 @@ class RepertoireStoreTest {
         assertArrayEquals(bytes,File(context.filesDir,"mobile_repertoire.sqlite").readBytes())
     }
 
-    @Test fun endOfLineIncludesInformationalTailsAndExcludesUnknownHistories() {
+    @Test fun visibleInformationalTailsAreContinuationsEvenWhenNotTrainable() {
         val terminal = listOf("e2e4","e7e5","g1f3","b8c6")
         updateSource { db ->
             db.execSQL("INSERT INTO nodes VALUES(9,5,'white',?,'f1b5','Bb5','analysis',0,0,'Information','A tail',?)",arrayOf(RepertoireStore.pathId(root,terminal+"f1b5"),fen(terminal+"f1b5")))
         }
-        assertTrue(result(terminal).getBoolean("end_of_line"))
+        assertFalse(result(terminal).getBoolean("end_of_line"))
         assertEquals(1,result(terminal).getJSONArray("moves").length())
-        assertTrue(result(terminal.dropLast(1)).getJSONArray("moves").getJSONObject(0).getBoolean("end_of_line"))
+        assertFalse(result(terminal.dropLast(1)).getJSONArray("moves").getJSONObject(0).getBoolean("end_of_line"))
         assertFalse(result(listOf("d2d4")).getBoolean("end_of_line"))
         edit(terminal.take(3),"analysis")
-        assertTrue(result(terminal.take(2)).getBoolean("end_of_line"))
+        assertFalse(result(terminal.take(2)).getBoolean("end_of_line"))
         assertFalse(result(terminal.take(3)).getBoolean("end_of_line"))
     }
 

@@ -76,11 +76,13 @@ internal class RepertoireIndexedBook(private val db:SQLiteDatabase,private val r
         (listed+reentries(fen,listed)).also { shared?.putChoices(rep,fen,it.filter { edge -> edge.active && !deleted(edge) }.map { edge -> edge.uci }) }
     }
     fun deleted(edge:Edge)=adjustments(edge.before)[edge.uci]?.deleted==true
+    // The finish flag describes the displayed book, not just trainable choices.
+    // The intersection cache holds active moves only, so an empty hit is inconclusive.
     private fun hasContinuation(fen:String):Boolean {
-        shared?.choices(rep,fen)?.let { return it.isNotEmpty() }
+        if(!shared?.choices(rep,fen).isNullOrEmpty())return true
         readEdges(listOf(fen));val listed=recorded.getValue(fen)
-        if(listed.any { it.active && !deleted(it) })return true
-        return reentries(fen,listed).any { it.active && !deleted(it) }
+        if(listed.any { !deleted(it) })return true
+        return reentries(fen,listed).any { !deleted(it) }
     }
     // An inactive course tail is not a verdict on each move in it. A warning
     // needs both a playable sibling and evidence about this specific move.

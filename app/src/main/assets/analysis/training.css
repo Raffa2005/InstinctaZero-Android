@@ -49,7 +49,10 @@
 .practice-tools>span+button:last-child{min-width:35%}
 .practising .actions button{width:20%}
 #app.practising .cg-board{background:#dce7dc conic-gradient(#709696 25%,#dce7dc 0 50%,#709696 0 75%,#dce7dc 0) 0 0/25% 25%}
-.practising .cg-board square.last-move{background:rgba(251,218,101,.48)}
+/* Last-move colour sits under legal destinations, including recaptures. */
+.practising .cg-board square.last-move{background-color:rgba(251,218,101,.48)}
+.practising .cg-board square.move-dest{background-image:radial-gradient(circle,rgba(10,55,49,.6) 22%,transparent 24%)}
+.practising .cg-board square.move-dest.occupied{background-image:radial-gradient(circle,transparent 54%,rgba(10,55,49,.72) 56% 68%,transparent 70%)}
 .practising .orientation-white :is(li-coords.files li-coord:nth-child(odd),li-coords.ranks li-coord:nth-child(even)),
 .practising .orientation-black :is(li-coords.files li-coord:nth-child(even),li-coords.ranks li-coord:nth-child(odd)){color:#eef8ec}
 .practising .orientation-white :is(li-coords.files li-coord:nth-child(even),li-coords.ranks li-coord:nth-child(odd)),

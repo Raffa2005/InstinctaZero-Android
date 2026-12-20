@@ -46,6 +46,23 @@ test('a lesson shows only the current position, even while the reply is cached',
   assert.deepEqual(notes(),[]);
 });
 
+test('a continuation in any selected repertoire rules out a finish flag and heading',()=>{
+  const h=harness();
+  h.window.InstinctaZero.onNativeRepertoireRestored();
+  h.reply(h.last,{installed:true,repertoires:[{id:'r',name:'First'},{id:'s',name:'Second'}]});
+  h.select('s');
+  h.go(['d1b3']);
+  const leaf=result({end_of_line:true});
+  h.reply(h.last,{results:[leaf,result({id:'s',theory:false,moves:[move('d5b6',{san:'Nb6',theory:false})]})]});
+  assert.equal(h.marker.end,false);
+  assert.match(h.panel.html(),/Nb6/);
+  assert.doesNotMatch(h.panel.html(),/End of line/);
+  h.select('s');
+  h.reply(h.last,{results:[leaf]});
+  assert.equal(h.marker.end,true);
+  assert.match(h.panel.html(),/End of line/);
+});
+
 test('first-stage markers are immediate, position-shared and stale-safe while departure context is not shared',()=>{
   const h=harness();h.reply(h.last,{results:[result()]});h.go(['e2e4']);const obsolete=h.last;h.go(['d2d4']);const current=h.last;
   h.window.InstinctaZero.onNativeRepertoireMarker(obsolete.requestId,{results:[result({fen:obsolete.fen})]});assert.equal(h.marker.kind,'');
