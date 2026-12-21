@@ -59,9 +59,18 @@ internal class UnifiedRepertoireDatabase(private val folder: File, private val c
         EditSnapshot(edits,undo,revision)
     }
 
+    // Only the immediate successor can reuse a trainer snapshot. Missed commits,
+    // a source refresh or another store writing the DB always force a cold read.
+    data class TrainerDelta(val generation:Long,val affected:Set<String>,val sourceChanged:Set<String>,val branches:Map<String,List<Int>>)
+    @Volatile var trainerDelta:TrainerDelta?=null
+        private set
+
     fun commit(edits:JSONObject,undo:JSONObject?,reason:String="edit",expectedEntries:String?=null,
         expectedRevision:Long?=null,previousState:JSONObject?=null)=write().use { db ->
         var committedRevision=0L
+        var affected:Set<String>?=emptySet()
+        val sourceChanged=mutableSetOf<String>()
+        val branches=mutableMapOf<String,List<Int>>()
         transaction(db) {
             checkpoint("edit_begin")
             check(expectedRevision==null || revisionNumber(db)==expectedRevision) { "The repertoire changed in another session. Reopen it before editing; your saved changes are intact." }
@@ -75,14 +84,22 @@ internal class UnifiedRepertoireDatabase(private val folder: File, private val c
             if(changed.any { it!="_settings" }) {
                 fun graph(book:JSONObject?):JSONObject=JSONObject().also { result -> book?.keys()?.forEach { key -> val entry=book.getJSONObject(key);if(entry.optString("scope")!="comment")result.put(key,entry) } }
                 val reps=if("_local_repertoires" in changed)null else changed.filterNot { it.startsWith("_") }.filter { !equivalent(graph(previous.optJSONObject(it)),graph(edits.optJSONObject(it))) }.toSet()
+                affected=reps
                 val builder=RepertoireProjectionBuilder(db,checkpoint)
                 if(reps==null)builder.rebuild() else for(rep in reps) {
                     val old=graph(previous.optJSONObject(rep));val next=graph(edits.optJSONObject(rep))
-                    fun ordinary(value:JSONObject?)=value==null || (value.optBoolean("added") && value.optString("scope")=="position" && value.optString("kind")=="repertoire" && !value.optBoolean("deleted"))
-                    val onlyAdditions=(old.keys().asSequence().toSet()+next.keys().asSequence().toSet()).all { key ->
-                        equivalent(old.opt(key),next.opt(key)) || (ordinary(old.optJSONObject(key)) && ordinary(next.optJSONObject(key)))
+                    val keys=(old.keys().asSequence().toSet()+next.keys().asSequence().toSet()).filterNot { equivalent(old.opt(it),next.opt(it)) }
+                    val entries=keys.flatMap { listOfNotNull(old.optJSONObject(it),next.optJSONObject(it)) }
+                    if(entries.all { it.optString("scope")=="position" && !it.optBoolean("deleted") && it.optString("kind") in setOf("main","repertoire") }) {
+                        // A main choice changes the edge flag, not its source ancestry.
+                        builder.rebuildAdditions(rep,entries.map { it.getString("before") to it.getString("uci") })
+                    } else {
+                        sourceChanged.add(rep)
+                        if(entries.all { it.optString("scope")=="position" && it.has("before") && it.has("uci") }) {
+                            builder.reclassify(rep,entries.map { it.getString("before") to it.getString("uci") }.distinct())
+                                ?.let { branches[rep]=it }
+                        } else builder.rebuild(setOf(rep))
                     }
-                    if(onlyAdditions)builder.rebuildAdditions(rep) else builder.rebuild(setOf(rep))
                 }
             }
             checkpoint("edit_projection")
@@ -91,7 +108,8 @@ internal class UnifiedRepertoireDatabase(private val folder: File, private val c
             committedRevision=revisionNumber(db)
             checkpoint("edit_commit")
         }
-        generation.incrementAndGet()
+        val current=generation.incrementAndGet()
+        trainerDelta=affected?.let { TrainerDelta(current,it,sourceChanged,branches) }
         committedRevision
     }
     /** Copy source provenance into this database in one rollback-safe transaction. The

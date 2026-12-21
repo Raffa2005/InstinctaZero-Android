@@ -20,6 +20,9 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
         execSQL("CREATE TABLE IF NOT EXISTS exposure(fen TEXT PRIMARY KEY, games INTEGER NOT NULL)")
         execSQL("CREATE TABLE IF NOT EXISTS muted(card TEXT PRIMARY KEY)")
         execSQL("CREATE TABLE IF NOT EXISTS options(id INTEGER PRIMARY KEY, value TEXT)")
+        execSQL("CREATE TABLE IF NOT EXISTS played(id INTEGER PRIMARY KEY,game TEXT,at INTEGER,fen TEXT,move TEXT,counted INTEGER NOT NULL DEFAULT 0,UNIQUE(game,fen))")
+        execSQL("CREATE TABLE IF NOT EXISTS game_heads(rep TEXT PRIMARY KEY,last_row INTEGER)")
+        execSQL("CREATE TABLE IF NOT EXISTS game_sync(owner TEXT PRIMARY KEY,since INTEGER,cutoff INTEGER)")
     }
     private class Day(val date:LocalDate) {
         private var fresh=0
@@ -65,6 +68,7 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
     }
     private class Card(val rep:String,val name:String,val before:Step,val move:String,val san:String,val role:String,val game:Int) {
         val key=rep+"|"+before.fen+"|"+move
+        var popularity:Double?=null
     }
     private class Question(val cards:List<Card>,val route:Card=cards.first()) {
         val answers=cards.groupBy { it.move }
@@ -107,9 +111,7 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
         return when(q.getString("action")) {
             "training_mute" -> mute(q)
             "training_catalog" -> store.catalog().also { catalog -> database().use { db ->
-                catalog.put("options",db.rawQuery("SELECT value FROM options WHERE id=1",null).use {
-                    if(it.moveToFirst())JSONObject(it.getString(0)) else JSONObject()
-                }).put("today",activity(db,clock()).first().json())
+                catalog.put("options",savedOptions(db)).put("today",activity(db,clock()).first().json())
             } }
             "training_activity" -> database().use { db ->
                 val week=q.optInt("week").also { require(it in 0..5200) }
@@ -129,8 +131,14 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
             }
             "training_stats" -> plan(q,true)
             "training_close" -> {
-                queue=emptyList();session="";forest=emptyList();paths=emptyMap();filtered=null;selection=emptySet()
-                coverage=emptyMap();frequency.clear();familiarity.clear();progress.clear();stats=Progress(emptyList(),0);JSONObject()
+                queue=emptyList();session="";familiarity.clear();stats=Progress(emptyList(),0)
+                // No question state survives closing. Reuse a bounded compiled selection
+                // on quick re-entry, never hold a large course open in the background.
+                if(paths.values.sumOf { it.size }>32000) {
+                    forest=emptyList();paths=emptyMap();filtered=null;selection=emptySet();sources.clear()
+                    coverage=emptyMap();frequency.clear();progress.clear()
+                }
+                JSONObject()
             }
             "training_stop" -> {queue=emptyList();session="";JSONObject()}
             "training_grade" -> grade(q)
@@ -142,6 +150,99 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
             else -> throw IllegalArgumentException("Invalid training action")
         }
     }
+    // Only the owner's decisions survive the download. Sync and plan are serialized
+    // here, so a response never changes a question already on the board.
+    data class Window(val owner:String,val since:Long,val cutoff:Long,val requested:Long)
+    private var pendingReviews=true
+    private fun savedOptions(db:SQLiteDatabase)=db.rawQuery("SELECT value FROM options WHERE id=1",null).use {
+        if(it.moveToFirst())JSONObject(it.getString(0)) else JSONObject()
+    }
+    fun window(account:String):Window?=database().use { db ->
+        val prefs=savedOptions(db)
+        if(!prefs.optBoolean("gameReviews",true))return null
+        val now=clock()
+        val user=RepertoireStore.hash(account.lowercase().toByteArray())
+        val start=prefs.optLong("gamesFrom")
+        db.rawQuery("SELECT since,cutoff FROM game_sync WHERE owner=?",arrayOf(user)).use {
+            if(it.moveToFirst())Window(user,maxOf(start,it.getLong(0)),maxOf(start,it.getLong(1)),now)
+            else maxOf(start,now-ReviewSchedule.DAY).let { first -> Window(user,first,first,now) }
+        }
+    }
+
+    fun ingest(window:Window,batch:OpeningBatch):Boolean=database().use { db ->
+        val prefs=savedOptions(db)
+        if(!prefs.optBoolean("gameReviews",true) || prefs.optLong("gamesFrom")>window.requested)return false
+        var changed=false
+        db.beginTransaction()
+        try {
+            db.compileStatement("INSERT OR IGNORE INTO played(game,at,fen,move) VALUES(?,?,?,?)").use { insert ->
+                for(game in batch.games) {
+                    if(game.at<window.cutoff || game.at>clock()+300000L)continue
+                    insert.bindString(1,game.key);insert.bindLong(2,game.at)
+                    for((fen,move) in game.moves) {
+                        insert.bindString(3,fen);insert.bindString(4,move)
+                        if(insert.executeInsert()!=-1L)changed=true
+                    }
+                }
+            }
+            // Lichess sorts by start, not finish. Overlap two hours, deduplicating
+            // by game + decision position. Catch up longer gaps one page at a time.
+            val next=batch.next ?: maxOf(window.since,window.requested-7200000L)
+            db.execSQL("INSERT OR REPLACE INTO game_sync VALUES(?,?,?)",arrayOf(window.owner,next,window.cutoff))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        if(changed)pendingReviews=true
+        changed
+    }
+
+    private fun applyGames(cards:List<Card>) {
+        if(!pendingReviews)return
+        database().use { db ->
+            val end=db.compileStatement("SELECT COALESCE(MAX(rowid),0) FROM played").use { it.simpleQueryForLong() }
+            val heads=selection.associateWith { rep ->
+                db.rawQuery("SELECT last_row FROM game_heads WHERE rep=?",arrayOf(rep)).use { if(it.moveToFirst())it.getLong(0) else 0L }
+            }
+            val start=heads.values.minOrNull() ?: return
+            if(start==end){pendingReviews=false;return}
+            val byFen=cards.distinctBy { it.key }.groupBy { it.before.fen }
+            val updates=hashMapOf<String,ReviewSchedule>()
+            val counts=hashMapOf<String,Int>()
+            db.beginTransaction()
+            try {
+                db.rawQuery("SELECT rowid,at,fen,move,counted FROM played WHERE rowid>? ORDER BY at,rowid",arrayOf(start.toString())).use { rows ->
+                    while(rows.moveToNext()){
+                        val row=rows.getLong(0)
+                        val at=rows.getLong(1)
+                        val fen=rows.getString(2)
+                        val move=rows.getString(3)
+                        val answers=byFen[fen] ?: continue
+                        if(rows.getInt(4)==0) {
+                            counts[fen]=(counts[fen] ?: frequency[fen] ?: 0)+1
+                            db.execSQL("UPDATE played SET counted=1 WHERE rowid=?",arrayOf(row))
+                        }
+                        val matches=answers.filter { it.move==move }
+                        // A played alternative only reviews that move. A deviation
+                        // brings the main response back, not every unplayed alternative.
+                        if(matches.isEmpty() && selection.any { "$it|$fen|$move" in disabled })continue
+                        val grade=matches.ifEmpty { answers.sortedBy { it.role=="alternative" }.distinctBy { it.rep } }
+                        for(card in grade) {
+                            if(row<=heads.getValue(card.rep))continue
+                            val old=updates[card.key] ?: progress[card.key]
+                            if(old!=null && old.last>=at)continue
+                            updates[card.key]=ReviewSchedule.next(old,at,matches.isNotEmpty())
+                        }
+                    }
+                }
+                for((key,s) in updates)db.execSQL("INSERT OR REPLACE INTO schedule VALUES(?,?,?,?,?)",arrayOf(key,s.last,s.stability,s.difficulty,s.due))
+                for((fen,n) in counts)db.execSQL("INSERT OR REPLACE INTO exposure VALUES(?,?)",arrayOf(fen,n))
+                for(rep in selection)db.execSQL("INSERT OR REPLACE INTO game_heads VALUES(?,?)",arrayOf(rep,end))
+                db.setTransactionSuccessful()
+            } finally {db.endTransaction()}
+            progress.putAll(updates);frequency.putAll(counts)
+            pendingReviews=false
+        }
+    }
+
     private fun token()=session+":"+index
     private fun current():JSONObject {
         val result=JSONObject().put("stats",stats.json()).put("total",queue.size).put("index",index)
@@ -176,6 +277,14 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
 
     // Cache one selected repertoire forest, never one copy per branch. Walk
     // occurrence ancestry before collapsing transpositions to a single review.
+    // Keep only the selected forest. An exact one-commit delta permits reusing
+    // other books and the source part of small books on local extensions.
+    private class Source {
+        val roots=mutableListOf<Pair<Int,Step>>()
+        val children=hashMapOf<Int,MutableList<Pair<Int,Edge>>>()
+        var size=0
+    }
+    private val sources=hashMapOf<String,Source>()
     private var selection=emptySet<String>()
     private var revision=-1L
     private var forest=listOf<Card>()
@@ -187,13 +296,30 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
         val raw=options.getJSONArray("ids")
         require(raw.length() in 1..128 && options.toString().length<=32768)
         val ids=(0 until raw.length()).map { raw.getString(it) }.toSet()
-        if(selection==ids && revision==UnifiedRepertoireDatabase.generation.get())return
+        val current=UnifiedRepertoireDatabase.generation.get()
+        if(selection==ids && revision==current)return
+        val delta=store.trainerDelta?.takeIf { it.generation==current && revision+1==current && selection==ids }
+        if(delta==null)sources.clear() else {
+            for(rep in delta.sourceChanged)if(rep !in delta.branches)sources.remove(rep)
+            if(ids.none { it in delta.affected }){revision=current;return}
+        }
         muted()
         val cards=mutableListOf<Card>()
-        val steps=hashMapOf<String,MutableList<Step>>()
+        val steps=hashMapOf<String,List<Step>>()
         val snapshot=store.librarySource().use { db ->
             val generation=UnifiedRepertoireDatabase.generation.get()
-            for(rep in ids)collect(db,rep,cards,steps.getOrPut(rep){mutableListOf()})
+            if(generation!=current)sources.clear()
+            val reused=if(delta!=null && generation==current)forest.groupBy { it.rep } else emptyMap()
+            for(rep in ids) {
+                if(delta!=null && rep !in delta.affected && rep in reused){
+                    cards.addAll(reused.getValue(rep))
+                    steps[rep]=paths.getValue(rep)
+                } else {
+                    val path=mutableListOf<Step>()
+                    collect(db,rep,cards,path,delta?.branches?.get(rep).orEmpty())
+                    steps[rep]=path
+                }
+            }
             generation
         }
         val state=hashMapOf<String,ReviewSchedule>()
@@ -205,7 +331,7 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
             }
         }
         progress.clear();progress.putAll(state)
-        forest=cards;paths=steps;filtered=null;selection=ids;revision=snapshot
+        forest=cards;paths=steps;filtered=null;selection=ids;revision=snapshot;pendingReviews=true
     }
 
     // Mutes cut edges in a single repertoire, not every descendant FEN.
@@ -317,7 +443,9 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
                     weight*=.22;node=node.parent?.parent
                 }
             }
-            val relevance=1.0+kotlin.math.ln1p(exposure)+.55*kotlin.math.ln((coverage[card.before.fen] ?: 1).toDouble())
+            val fallback=if(frequency.containsKey(card.before.fen))0.0 else
+                card.popularity ?: store.popularity.bonus(card.before.fen).also { card.popularity=it }
+            val relevance=1.0+fallback+kotlin.math.ln1p(exposure)+.55*kotlin.math.ln((coverage[card.before.fen] ?: 1).toDouble())
             val need=q.cards.maxOf { c->
                 val state=progress[c.key]
                 if(state==null)1.0 else {
@@ -402,6 +530,7 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
         load(settings)
         val branch=q.optString("branch").takeIf { it.isNotBlank() }?.let(RepertoireStore::position)
         val enabled=enabledCards()
+        if(active==null && settings.optBoolean("gameReviews",true))applyGames(enabled)
         val scoped=enabled.asSequence().filter { eligible(it,branch) }
         // Keep a route through the chosen branch first, but include other
         // enabled answers at that exact position reached by transposition.
@@ -438,7 +567,7 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
         return current().put("available",totals.positions.size)
     }
 
-    private fun collect(db:SQLiteDatabase,rep:String,cards:MutableList<Card>,steps:MutableList<Step>) {
+    private fun collect(db:SQLiteDatabase,rep:String,cards:MutableList<Card>,steps:MutableList<Step>,dirty:List<Int>) {
         val (name,colour)=db.rawQuery("SELECT name,side FROM uz_library WHERE rep=?",arrayOf(rep)).use {
             if(!it.moveToFirst())return
             it.getString(0) to if(it.getString(1)=="black")'b' else 'w'
@@ -446,21 +575,37 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
         // Keep the source tree separate from the position union. Only personal
         // position edges can be attached across distinct occurrence paths.
         val local=hashMapOf<String,MutableList<Edge>>()
+        val authored=mutableListOf<Triple<Int,String,Edge>>()
         val preferred=hashMapOf<String,String>()
-        val roots=mutableListOf<Pair<Int,Step>>()
-        val children=hashMapOf<Int,MutableList<Pair<Int,Edge>>>()
+        val cached=sources.remove(rep)
+        val sourceTree=cached ?: Source()
+        val roots=sourceTree.roots
+        val children=sourceTree.children
+        val ranges=if(cached==null)listOf("") else buildList {
+            add("AND o.oid>='a:' AND o.oid<'a;'")
+            if(dirty.isNotEmpty()){
+                // Only numeric IDs from this exact committed source generation.
+                val ids=dirty.toHashSet()
+                for(group in children.values) {
+                    val size=group.size
+                    group.removeAll { it.first in ids }
+                    sourceTree.size-=size-group.size
+                }
+                add("AND o.oid IN ("+dirty.joinToString(",") { "'s:$it'" }+")")
+            }
+        }
         // A course may flag a candidate with ?, ?? or ?! inside an illustration.
         // Such a move must not be required as the response.
         val columns=RepertoirePositionBook.readColumns(db)
         val game=if("game_number" in columns)"n.game_number" else "0"
         val glyphs=if("nags" in columns)"n.nags" else "NULL"
         val inaccurate=Regex("""\b[246]\b""")
-        db.rawQuery("""SELECT o.origin,o.ordinal,n.parent_id,CASE WHEN o.origin=2 THEN o.before_fen END,
+        for(range in ranges)db.rawQuery("""SELECT o.origin,o.ordinal,n.parent_id,CASE WHEN o.origin=2 THEN o.before_fen END,
                    o.fen,o.uci,o.san,o.active,o.optional,o.kind,$glyphs,$game
             FROM uz_occurrences o LEFT JOIN nodes n ON o.origin=0 AND n.id=o.ordinal
-            WHERE o.rep=? AND o.allowed=1
+            WHERE o.rep=? AND o.allowed=1 $range
             AND (o.origin!=2 OR NOT EXISTS (SELECT 1 FROM uz_entries e WHERE e.rep=o.rep AND e.entry_key=o.path AND (e.deleted=1 OR e.kind='analysis')))
-            ORDER BY o.origin,o.ordinal""",arrayOf(rep)).use { r ->
+            """,arrayOf(rep)).use { r ->
             while(r.moveToNext()) {
                 val id=r.getInt(1)
                 if(r.getString(5).isEmpty()) {
@@ -469,10 +614,18 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
                 }
                 val edge=Edge(r.getString(4),r.getString(5),r.getString(6),r.getInt(7)==1,r.getInt(8)==1,r.getString(9),r.getString(10)?.let(inaccurate::containsMatchIn)==true,r.getInt(11))
                 if(!StudyDatabase.uciPattern.matches(edge.move))continue
-                if(r.getInt(0)==2) local.getOrPut(r.getString(3)){mutableListOf()}.add(edge)
-                else children.getOrPut(r.getInt(2)){mutableListOf()}.add(id to edge)
+                if(r.getInt(0)==2) authored.add(Triple(id,r.getString(3),edge))
+                else { children.getOrPut(r.getInt(2)){mutableListOf()}.add(id to edge);sourceTree.size++ }
             }
         }
+        // Preserve ordinal order within sibling groups without sorting the whole
+        // joined SQL result (including long FENs) again for each CursorWindow.
+        if(cached==null || dirty.isNotEmpty()) {
+            roots.sortBy { it.first }
+            for(group in children.values)if(group.size>1)group.sortBy { it.first }
+        }
+        for((_,before,edge) in authored.sortedBy { it.first })local.getOrPut(before){mutableListOf()}.add(edge)
+        if(sources.values.sumOf { it.size }+sourceTree.size<=32000)sources[rep]=sourceTree
         val illustrative=hashSetOf<String>()
         db.rawQuery("""SELECT "before",uci,kind FROM uz_entries WHERE rep=? AND valid_edge=1
             AND kind IN ('main','refutation','information') AND deleted IS NOT 1""",arrayOf(rep)).use {
@@ -586,6 +739,8 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
                         insert.bindString(1,fen);insert.bindLong(2,(counts[fen] ?: 0).toLong());insert.executeInsert()
                     }
                 }
+                // A manual reset supersedes already downloaded observations for these books.
+                for(rep in seed.selected)db.execSQL("INSERT OR REPLACE INTO game_heads SELECT ?,COALESCE(MAX(rowid),0) FROM played",arrayOf(rep))
                 // Re-seeding replaces the schedule, not the record of work done.
                 if(records.isNotEmpty())db.execSQL(
                     "DELETE FROM schedule WHERE substr(card,1,instr(card,'|')-1) IN (${seed.selected.joinToString(","){"?"}})",

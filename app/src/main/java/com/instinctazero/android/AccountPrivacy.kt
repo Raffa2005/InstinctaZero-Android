@@ -59,7 +59,7 @@ internal object PrivacyModeView {
                 thumbTintList=ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(0xffc4af75.toInt(),0xffa5a5a0.toInt()))
                 setOnCheckedChangeListener { _, value -> changed(value) }
             },LinearLayout.LayoutParams(-1,-2))
-            if(explain) addView(ui.text("Hides linked Lichess names and ratings. Public games and original PGNs still identify players.",13f,true))
+            if(explain) addView(ui.text("Hides linked names and ratings in Games and Account. Explorer, imported PGNs and shared files show original names.",13f,true))
             else if(privacy.enabled) addView(ui.text("Linked accounts hidden",13f,true))
         }
     }

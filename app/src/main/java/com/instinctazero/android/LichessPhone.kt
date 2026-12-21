@@ -23,6 +23,8 @@ internal enum class BookLogin(val label:String) {
 }
 internal class BookLoginFailure(val reason:BookLogin): Exception()
 internal class LichessUnauthorized: IOException("Reconnect the direct opening book in Account / PC.")
+internal data class PlayedOpening(val key:String,val at:Long,val moves:Map<String,String>)
+internal data class OpeningBatch(val games:List<PlayedOpening>,val next:Long?)
 internal class LichessPhone(private val prefs: SharedPreferences) {
     companion object {
         const val REDIRECT = "com.instinctazero.android://oauth/lichess"
@@ -151,6 +153,40 @@ internal class LichessPhone(private val prefs: SharedPreferences) {
         return JSONObject().put("games",list).put("account",owner).put("total",-1)
             .put("next_cursor",rows.getOrNull(size)?.let { val stamp=it.getLong("createdAt");val count=rows.take(size).count { row->row.getLong("createdAt")==stamp }; "lc_${stamp+1}_${count+if(until==stamp+1)skip else 0}" } ?: JSONObject.NULL)
     }
+    // A separate incremental read: browsing and paging still fetch no movetext.
+    // Order by creation, grade by finish. The next window overlaps for late finishes.
+    fun openings(owner:String,since:Long,read:(Request)->String):OpeningBatch {
+        require(owner.isNotBlank())
+        val limit=50
+        val url=gamesUrl(owner).addQueryParameter("max",(limit+1).toString())
+            .addQueryParameter("since",since.toString()).addQueryParameter("sort","dateAsc")
+            .addQueryParameter("moves","true").addQueryParameter("finished","true").addQueryParameter("ongoing","false")
+            .addQueryParameter("clocks","false").addQueryParameter("evals","false").build()
+        val rows=read(request(url,owner,true)).lineSequence().filter(String::isNotBlank).map(::JSONObject).take(limit+1).toList()
+        val next=rows.getOrNull(limit)?.getLong("createdAt")
+        val games=rows.take(limit).mapNotNull { raw ->
+            if(raw.optString("variant")!="standard" || raw.optString("status").lowercase() !in terminal ||
+                raw.optString("status").lowercase() in setOf("aborted","nostart") || raw.optString("moves").isBlank())return@mapNotNull null
+            val players=raw.getJSONObject("players")
+            val side=listOf("white","black").singleOrNull {
+                players.optJSONObject(it)?.optJSONObject("user")?.optString("id").equals(owner,true)
+            } ?: return@mapNotNull null
+            val finished=raw.getLong("lastMoveAt")
+            val key=RepertoireStore.hash((owner.lowercase()+":"+raw.getString("id")).toByteArray())
+            val moves=com.github.bhlangonijr.chesslib.move.MoveList()
+            val board=com.github.bhlangonijr.chesslib.Board()
+            val responses=linkedMapOf<String,String>()
+            for(san in raw.getString("moves").splitToSequence(' ').filter(String::isNotBlank).take(80)){
+                moves.addSanMove(san,moves.isEmpty(),true)
+                val move=moves.last()
+                if((moves.size%2==1)==(side=="white"))responses.putIfAbsent(RepertoireLegalMoves.canonical(board),move.toString())
+                require(board.doMove(move))
+            }
+            PlayedOpening(key,finished,responses)
+        }
+        return OpeningBatch(games,next)
+    }
+
     // Explorer samples are public, completed PGNs, never account-owned archive games.
     fun explorerGame(source:String,id:String,read:(Request)->String):Chapter {
         require(id.matches(Regex("[a-zA-Z0-9]{8}")))

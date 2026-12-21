@@ -298,7 +298,7 @@
     }
     function commentForm() {
       const e = commentEditor;
-      const privacy=window.InstinctaZeroPrivacy;
+      const privacy=api.fromGames?.() && window.InstinctaZeroPrivacy;
       if(privacy?.enabled && privacy.text(e.text)!==e.text && !e.revealed) return '<div class="rep-comment-editor"><h3>Private comment</h3><p>Editing shows original text containing hidden names or links. Your saved comment is unchanged.</p>'+button('reveal-comment','Show original text (reveals identity)')+button('cancel-comment','Cancel')+'</div>';
       return '<div class="rep-comment-editor"><div class="rep-adjust-header"><h3>Comment<small>' + escape(e.name) + '</small></h3><div class="rep-comment-toolbar">' + button('cancel-comment','Cancel') + button('save-comment','Save','aria-label="Save comment"' + (editing ? ' disabled' : '')) + '</div></div>' +
         '<textarea data-rep-comment-input aria-label="Repertoire comment" placeholder="Write a comment…" maxlength="65536" spellcheck="true">' + escape(e.text) + '</textarea>' +

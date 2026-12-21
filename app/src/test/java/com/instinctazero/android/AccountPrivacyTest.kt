@@ -30,7 +30,7 @@ class PrivacyBridgeShadow {
     @Implementation fun isPaired()=state.optBoolean("paired")
     @Implementation fun cachedArchive(): JSONObject?=null
     @Implementation fun refreshSession(): String?="session"
-    @Implementation fun refreshArchive()="archive"
+    @Implementation fun refreshArchive():String { refreshes++;return "archive" }
     @Implementation fun cancelAll(reason: String) { }
     @Implementation fun close() { }
     @Implementation fun resumeRepertoireBackup() { }
@@ -38,7 +38,7 @@ class PrivacyBridgeShadow {
     @Implementation fun engineBackendLabel()="CPU"
     @Implementation fun selectAccount(username: String): String? { selected=username;return "select" }
     @Implementation fun loadArchivedGame(id: String): String { loaded=id;return "game" }
-    companion object { var state=JSONObject();var selected="";var loaded="" }
+    companion object { var state=JSONObject();var selected="";var loaded="";var refreshes=0 }
 }
 
 @Implements(value=androidx.webkit.WebViewFeature::class,isInAndroidSdk=false)
@@ -69,6 +69,19 @@ class AccountPrivacyTest {
         context.getSharedPreferences("display_privacy",Context.MODE_PRIVATE).edit().clear().commit()
         PrivacyBridgeShadow.state=JSONObject("""{"paired":true,"accountUsername":"SecretOwner","deviceName":"PrivateDevice","availableAccounts":[{"username":"SecretOwner"},{"username":"SecondAccount"}]}""")
         PrivacyBridgeShadow.loaded="";PrivacyBridgeShadow.selected=""
+    }
+    @Test fun foregroundingGamesAlwaysRefreshesEvenAfterCancellingAnInflightRequest() {
+        val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity=controller.get()
+        PrivacyBridgeShadow.refreshes=0
+        call(activity,"showGamesScreen")
+        assertEquals(1,PrivacyBridgeShadow.refreshes)
+        controller.pause().resume()
+        assertEquals(2,PrivacyBridgeShadow.refreshes)
+        activity.onArchivePayload(JSONObject().put("games",JSONArray()),null)
+        controller.pause().resume()
+        assertEquals(3,PrivacyBridgeShadow.refreshes)
+        controller.pause().stop().destroy()
     }
     @Test fun policyPersistsAndRedactsOldAccountsWithoutTouchingStoredGames() {
         val prefs=context.getSharedPreferences("display_privacy",Context.MODE_PRIVATE);val p=AccountPrivacy(prefs)

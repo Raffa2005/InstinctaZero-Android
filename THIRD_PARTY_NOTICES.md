@@ -1,5 +1,12 @@
 # Third-party notices
 
+## Opening popularity
+
+`app/src/main/assets/popularity.dat` is an aggregate of 280,155 games from the
+[November 2025 Lichess Elite archive](https://database.nikonoel.fr/), derived
+from [CC0 Lichess games](https://database.lichess.org/). It contains no player
+names or game records. See `tools/repertoire/Popularity.java` for generation.
+
 ## Click Chess
 
 Offline origin ranking uses the trained model and dependency-free JavaScript

@@ -268,10 +268,8 @@ class MainActivity : ComponentActivity() {
         if (::webView.isInitialized) {
             webView.onResume()
             if (navigation.screen == ShellScreen.ANALYSIS) setAnalysisActive(true)
-            else {
-                renderNativeScreen()
-                if (navigation.screen == ShellScreen.GAMES && !archiveRefreshedThisSession) refreshArchive()
-            }
+            else if (navigation.screen == ShellScreen.GAMES) refreshArchive()
+            else renderNativeScreen()
         }
     }
 
@@ -284,6 +282,7 @@ class MainActivity : ComponentActivity() {
         )
         if (::webView.isInitialized) setAnalysisActive(false)
         if (::nativeBridge.isInitialized) nativeBridge.cancelAll("backgrounded")
+        archiveLoading = false
         if (pairingCode.busy) connectionMessage = null
         pairingCode.finishPair()
         if (::webView.isInitialized) webView.onPause()
@@ -554,7 +553,8 @@ class MainActivity : ComponentActivity() {
         archiveRefreshedThisSession = true
         archiveLoading = true
         archiveMessage = null
-        if (::nativeLayer.isInitialized) renderNativeScreen()
+        // Keep the cached list in place while the new first page is in flight.
+        if (archiveGames.isEmpty()) renderNativeScreen()
         nativeBridge.refreshArchive()
     }
 
@@ -569,15 +569,26 @@ class MainActivity : ComponentActivity() {
     internal fun onArchivePayload(payload: JSONObject?, error: String?, append: Boolean = false) {
         archiveLoading = false
         archiveMessage = error
+        val first=gameList?.firstVisiblePosition ?: 0
+        val top=gameList?.getChildAt(0)?.top ?: 0
+        val anchor=archiveGames.getOrNull(first)?.optString("id")
         payload?.let { applyArchivePayload(it, append) }
         if (navigation.screen == ShellScreen.GAMES) {
-            if (append) archiveAdapter?.notifyDataSetChanged() else renderNativeScreen()
+            if (append) archiveAdapter?.notifyDataSetChanged() else {
+                renderNativeScreen()
+                if(first>0)archiveGames.indexOfFirst { it.optString("id")==anchor }.takeIf { it>=0 }
+                    ?.let { gameList?.setSelectionFromTop(it,top) }
+            }
         }
     }
 
     private fun applyArchivePayload(payload: JSONObject, append: Boolean = false) {
         archiveCacheLoaded = true
         val incoming = payload.optJSONArray("games") ?: JSONArray()
+        // A foreground refresh may overlap several pages the user has scrolled through.
+        val overlap = if(!append && archiveGames.size>ARCHIVE_PAGE_SIZE && payload.optString("account")==archiveAccount)
+            archiveGames.indexOfFirst { it.optString("id")==incoming.optJSONObject(incoming.length()-1)?.optString("id") } else -1
+        val tail=if(overlap>=0)archiveGames.drop(overlap+1) else emptyList()
         if (!append) archiveGames.clear()
         val existingIds = archiveGames.mapTo(mutableSetOf()) { it.optString("id") }
         for (index in 0 until incoming.length()) {
@@ -589,10 +600,15 @@ class MainActivity : ComponentActivity() {
         privacy.remember(archiveAccount)
         archiveTotal = payload.optInt("total", archiveTotal.coerceAtLeast(archiveGames.size))
         archiveSyncing = payload.optBoolean("sync_running", archiveSyncing)
+        val previousCursor=archiveCursor
         archiveCursor = archiveCursorFrom(
             if (payload.isNull("next_cursor")) null else payload.optString("next_cursor"),
         )
         if (!append) archiveFirstPageCursor = archiveCursor
+        if(tail.isNotEmpty()){
+            archiveGames.addAll(tail.filter { existingIds.add(it.optString("id")) })
+            archiveCursor=previousCursor
+        }
     }
 
     private fun releaseExtraArchiveRows() {
@@ -1463,6 +1479,34 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
         }
     }
     private val trainingCall=java.util.concurrent.atomic.AtomicReference<Call?>()
+    private val fetchingReviews=java.util.concurrent.atomic.AtomicBoolean()
+    private var lastReviewCheck=0L
+    // Called on the repertoire worker. Only network and SAN decoding run off it.
+    private fun checkGameReviews(force:Boolean=false) {
+        val account=owner
+        val now=android.os.SystemClock.elapsedRealtime()
+        if(bridgeClosed || !isPaired() || account.isBlank() || !force && lastReviewCheck!=0L && now-lastReviewCheck<30000L)return
+        val window=trainer.window(account) ?: return
+        if(!fetchingReviews.compareAndSet(false,true))return
+        val id=newRequestId()
+        val pending=PendingCall()
+        calls[id]=pending
+        executor.execute {
+            try {
+                val batch=phone.openings(account,window.since){directRead(pending,it)}
+                if(!bridgeClosed && !pending.isCanceled())repertoireExecutor.execute {
+                    if(!bridgeClosed && !pending.isCanceled() && account==owner)runCatching {
+                        val changed=trainer.ingest(window,batch)
+                        lastReviewCheck=if(batch.next==null)now else 0L
+                        if(changed)emit("onOpeningGames",null,"{}")
+                    }
+                }
+            } catch(_:Exception) {
+                // Optional offline operation. Never advance the checkpoint on failure.
+            } finally {calls.remove(id,pending);fetchingReviews.set(false)}
+        }
+    }
+
     private fun initializeReviews(id:String,q:JSONObject) {
         val account=owner
         require(account.isNotBlank())
@@ -1512,6 +1556,7 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
                 }
                 read?.throwIfCanceled()
                 emit("onNativeRepertoire", id, result.toString()) { read==null || repertoireReads.isCurrent(read) }
+                if(request.optString("action") in setOf("training_catalog","training_options"))runCatching { checkGameReviews() }
             } catch (_: android.os.OperationCanceledException) {
                 // Obsolete reads are replaceable, unlike edits/Undo. No stale UI/error callback.
             } catch (error: Exception) { emit("onNativeRepertoire", id, JSONObject(errorPayload(error.safeMessage()))
@@ -2003,7 +2048,9 @@ class NativeAnalysisBridge(private val activity: MainActivity) {
             }.put("account",account).put("sync_running",false)
             if(pending.isCanceled() || account!=owner)return
             require(result.toString().length <= MAX_ARCHIVE_JSON) { "Completed-game cache is too large." }
+            val newer=cachedArchive()?.optJSONArray("games")?.optJSONObject(0)?.optString("id")!=result.optJSONArray("games")?.optJSONObject(0)?.optString("id")
             check(archivePreferences.edit().putString("games_v1", result.toString()).commit())
+            if(!bridgeClosed)repertoireExecutor.execute { if(account==owner)runCatching { checkGameReviews(newer) } }
             if (!pending.isCanceled()) activity.runOnUiThread { if(!pending.isCanceled() && account==owner)activity.onArchivePayload(result, null, append = false) }
         } catch (error: Exception) {
             if (!pending.isCanceled()) activity.runOnUiThread {

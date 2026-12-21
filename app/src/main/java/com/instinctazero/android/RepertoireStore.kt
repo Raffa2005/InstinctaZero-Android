@@ -19,6 +19,8 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
     private val prefs = context.getSharedPreferences("mobile_repertoire_preferences", Context.MODE_PRIVATE)
     private val editsFile = AtomicFile(File(context.filesDir, "mobile_repertoire_edits.json"))
     private val unified = UnifiedRepertoireDatabase(context.filesDir,checkpoint)
+    internal val trainerDelta get()=unified.trainerDelta
+    internal val popularity by lazy { OpeningPopularity(context.assets.open("popularity.dat").use { it.readBytes() }) }
     private var unifiedReady = false
     private val positionCache = RepertoireLookupCache()
     private val markerCache = RepertoireLookupCache(512*1024,1024)

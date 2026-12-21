@@ -29,6 +29,20 @@ class LichessPhoneTest {
         assertTrue(runCatching{phone.detail("unrelated","abcD1234"){row}}.isFailure)
         assertTrue(runCatching{phone.detail("owner","abcD1234"){row.replace("resign","started")}}.isFailure)
     }
+    @Test fun reviewsOnlyReadTheOwnersFinishedDecisions(){
+        val phone=LichessPhone(prefs)
+        val batch=phone.openings("Owner",1000L){ request ->
+            assertEquals("dateAsc",request.url.queryParameter("sort"))
+            assertEquals("1000",request.url.queryParameter("since"))
+            assertEquals("false",request.url.queryParameter("ongoing"))
+            listOf(row,row.replace("resign","started"),row.replace("owner","stranger")).joinToString("\n")
+        }
+        val game=batch.games.single()
+        assertEquals(2000L,game.at)
+        assertEquals("c7c5",game.moves.values.single())
+        assertTrue(game.moves.keys.single().endsWith(" b KQkq -"))
+        assertEquals("e2e4",phone.openings("away",1000L){row}.games.single().moves[RepertoireStore.START_POSITION])
+    }
     @Test fun exclusivePageBoundaryNeverSkipsLookaheadOrRepeatsTiedRows(){
         val phone=LichessPhone(prefs)
         val games=listOf(1200,1200,1200,1100,1000).mapIndexed { i,t ->

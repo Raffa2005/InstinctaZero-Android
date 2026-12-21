@@ -10,7 +10,8 @@ internal class RepertoireProjectionBuilder(private val db:SQLiteDatabase,private
         // The source may retain PGN null moves and other non-playable analysis records.
         // Match the released reader's complete UCI format, not merely its length.
         private fun playableUci(column:String)="($column GLOB '[a-h][1-8][a-h][1-8]' OR $column GLOB '[a-h][1-8][a-h][1-8][qrbn]')"
-        fun ancestrySql(before:String):String {
+        fun ancestrySql(before:String,branch:Boolean=false):String {
+            val scope=if(branch)" AND n.id IN (SELECT id FROM uz_context)" else ""
             val joins=" LEFT JOIN nodes p ON p.id=n.parent_id LEFT JOIN uz_entries e ON e.rep=n.repertoire_id AND e.entry_key=n.path_id "+
                 "LEFT JOIN uz_entries g ON g.rep=n.repertoire_id AND g.valid_edge=1 AND g.\"before\"=$before AND g.uci=n.uci "
             val allowed="COALESCE(e.deleted,0)=0 AND COALESCE(e.kind,'')!='analysis' AND COALESCE(g.deleted,0)=0 AND COALESCE(g.kind,'')!='analysis'"
@@ -20,11 +21,11 @@ internal class RepertoireProjectionBuilder(private val db:SQLiteDatabase,private
             // otherwise reverse these loops and rescan the repertoire for every node.
             return """WITH RECURSIVE ancestry(id,allowed,optional,depth,role) AS (
                 SELECT n.id,($allowed),($optional),0,$role FROM nodes n $joins
-                WHERE n.repertoire_id=? AND NOT EXISTS(SELECT 1 FROM nodes parent WHERE parent.id=n.parent_id AND parent.repertoire_id=n.repertoire_id AND n.parent_id!=0)
+                WHERE n.repertoire_id=? $scope AND NOT EXISTS(SELECT 1 FROM nodes parent WHERE parent.id=n.parent_id AND parent.repertoire_id=n.repertoire_id AND n.parent_id!=0)
                 UNION ALL SELECT n.id,a.allowed AND ($allowed),a.optional OR ($optional),a.depth+1,
                     CASE WHEN ($role)!='' THEN $role WHEN a.role='refutation' THEN 'punishment'
                          WHEN a.role!='' THEN 'information' ELSE '' END
-                FROM ancestry a CROSS JOIN nodes n ON n.parent_id=a.id $joins WHERE n.repertoire_id=? AND a.depth<512 AND n.id!=a.id
+                FROM ancestry a CROSS JOIN nodes n ON n.parent_id=a.id $joins WHERE n.repertoire_id=? $scope AND a.depth<512 AND n.id!=a.id
                 ) INSERT OR IGNORE INTO uz_masks SELECT id,allowed,optional,role FROM ancestry"""
         }
         fun schema(db:SQLiteDatabase) {
@@ -51,20 +52,25 @@ internal class RepertoireProjectionBuilder(private val db:SQLiteDatabase,private
         val all=db.rawQuery("SELECT rep FROM uz_library ORDER BY rep",null).use { rows -> buildList { while(rows.moveToNext())add(rows.getString(0)) } }
         val targets=repertoires ?: all.toSet()
         for(rep in targets) {
-            for(table in listOf("uz_occurrences","uz_positions","uz_edges","uz_position_notes","uz_edge_notes"))db.execSQL("DELETE FROM $table WHERE rep=?",arrayOf(rep))
+            // Source notes depend only on the imported PGN, never on a personal label.
+            val tables=if(repertoires==null)listOf("uz_occurrences","uz_positions","uz_edges","uz_position_notes","uz_edge_notes")
+                else listOf("uz_occurrences","uz_positions","uz_edges")
+            for(table in tables)db.execSQL("DELETE FROM $table WHERE rep=?",arrayOf(rep))
             if(rep !in all)continue
             source(rep)
             local.optJSONObject(rep)?.getString("root")?.let { root ->
                 db.execSQL("INSERT INTO uz_occurrences VALUES(?, 'root',1,0,0,'','',?,'','',1,0,1,'repertoire','Created on this phone.')",arrayOf(rep,root))
             }
             authored(rep)
-            project(rep)
+            project(rep,notes=repertoires==null)
         }
+        if(repertoires!=null)return
         // Removed source books retain personal records/history for a later restore, not stale coverage.
         for(table in listOf("uz_occurrences","uz_positions","uz_edges","uz_position_notes","uz_edge_notes"))db.execSQL("DELETE FROM $table WHERE rep NOT IN (SELECT rep FROM uz_library)")
         db.execSQL("DELETE FROM uz_notes WHERE id NOT IN (SELECT note FROM uz_position_notes UNION SELECT note FROM uz_edge_notes)")
     }
-    private fun source(rep:String) {
+    private fun source(rep:String,branch:Boolean=false) {
+        val scope=if(branch)" AND n.id IN (SELECT id FROM uz_branch)" else ""
         val columns=RepertoirePositionBook.readColumns(db)
         val before=if("fen_before" in columns)"COALESCE(n.fen_before,'')" else "COALESCE(p.fen,'')"
         val order=if("srs" in columns)"COALESCE(n.srs,0)" else "0"
@@ -72,7 +78,7 @@ internal class RepertoireProjectionBuilder(private val db:SQLiteDatabase,private
         db.execSQL("CREATE TEMP TABLE IF NOT EXISTS uz_masks(id INTEGER PRIMARY KEY,allowed INTEGER,optional INTEGER,role TEXT)")
         db.execSQL("DELETE FROM uz_masks")
         if(masked) {
-            db.execSQL(ancestrySql(before),arrayOf(rep,rep))
+            db.execSQL(ancestrySql(before,branch),arrayOf(rep,rep))
         }
         val allowed=if(masked)"COALESCE(m.allowed,0)" else "1"
         val optional=if(masked)"n.line_alternative=1 OR COALESCE(m.optional,0)=1" else "n.line_alternative=1"
@@ -80,14 +86,44 @@ internal class RepertoireProjectionBuilder(private val db:SQLiteDatabase,private
             n.theory=1 AND $allowed AND COALESCE(m.role,'')='',($optional),$allowed,
             COALESCE(NULLIF(m.role,''),CASE WHEN n.kind='refutation' AND p.kind='refutation'
                 THEN CASE WHEN (SELECT kind FROM nodes WHERE id=p.parent_id)='refutation' THEN 'analysis' ELSE 'punishment' END ELSE n.kind END),COALESCE(n.reason,'')
-            FROM nodes n LEFT JOIN nodes p ON p.id=n.parent_id LEFT JOIN uz_masks m ON m.id=n.id WHERE n.repertoire_id=?""",arrayOf(rep))
+            FROM nodes n LEFT JOIN nodes p ON p.id=n.parent_id LEFT JOIN uz_masks m ON m.id=n.id WHERE n.repertoire_id=? $scope""",arrayOf(rep))
     }
     private data class Added(val key:String,val ordinal:Int,val scope:String,val before:String,val fen:String,val uci:String,val san:String,val kind:String,val deleted:Boolean,val anchored:Boolean,val parent:String)
     private data class Flags(val active:Boolean,val optional:Boolean=false)
+    // A position label affects every source occurrence of the edge, including
+    // transpositions, and its descendants. Include ancestors for inherited
+    // masks only. Very broad edits are cheaper as a single sequential rebuild.
+    fun reclassify(rep:String,edges:List<Pair<String,String>>):List<Int>? {
+        db.execSQL("CREATE TEMP TABLE uz_branch(id INTEGER PRIMARY KEY)")
+        try {
+            for((before,move) in edges)db.execSQL("""WITH RECURSIVE tree(id) AS (
+                SELECT ordinal FROM uz_occurrences WHERE rep=? AND before_fen=? AND uci=? AND origin=0
+                UNION SELECT n.id FROM tree t CROSS JOIN nodes n ON n.parent_id=t.id WHERE n.repertoire_id=? LIMIT 4097
+                ) INSERT OR IGNORE INTO uz_branch SELECT id FROM tree""",arrayOf(rep,before,move,rep))
+            if(db.compileStatement("SELECT COUNT(*) FROM uz_branch").use { it.simpleQueryForLong() }>4096) {
+                rebuild(setOf(rep));return null
+            }
+            db.execSQL("CREATE TEMP TABLE uz_context(id INTEGER PRIMARY KEY)")
+            db.execSQL("""WITH RECURSIVE path(id) AS (
+                SELECT id FROM uz_branch UNION SELECT n.parent_id FROM path p JOIN nodes n ON n.id=p.id
+                WHERE n.parent_id IS NOT NULL AND n.repertoire_id=?
+            ) INSERT INTO uz_context SELECT id FROM path""",arrayOf(rep))
+            db.execSQL("DELETE FROM uz_occurrences WHERE rep=? AND oid IN (SELECT 's:'||id FROM uz_branch)",arrayOf(rep))
+            source(rep,branch=true)
+            rebuildAdditions(rep,edges,branch=true)
+            return db.rawQuery("SELECT id FROM uz_branch LIMIT 513",null).use { rows ->
+                if(rows.count>512)null else buildList { while(rows.moveToNext())add(rows.getInt(0)) }
+            }
+        } finally {
+            db.execSQL("DROP TABLE IF EXISTS temp.uz_branch")
+            db.execSQL("DROP TABLE IF EXISTS temp.uz_context")
+        }
+    }
+
     /** Plain user additions do not change any source mask or source note. Re-evaluate
      * authored reachability (including transpositions), but aggregate only changed facts.
      * This and Undo run in the same durable transaction as the authoritative entries. */
-    fun rebuildAdditions(rep:String) {
+    fun rebuildAdditions(rep:String,edges:List<Pair<String,String>> = emptyList(),branch:Boolean=false) {
         // Authored IDs already occupy a contiguous range of the (rep,oid) primary
         // key. Filtering origin alone scans every imported occurrence in the book.
         db.execSQL("CREATE TEMP TABLE uz_old_authored AS SELECT * FROM uz_occurrences WHERE rep=? AND oid>='a:' AND oid<'a;'",arrayOf(rep))
@@ -98,10 +134,12 @@ internal class RepertoireProjectionBuilder(private val db:SQLiteDatabase,private
             checkpoint("add_authored")
             db.execSQL("CREATE TEMP TABLE uz_delta AS SELECT * FROM uz_old_authored EXCEPT SELECT * FROM uz_occurrences WHERE rep=? AND oid>='a:' AND oid<'a;'",arrayOf(rep))
             db.execSQL("INSERT INTO uz_delta SELECT * FROM uz_occurrences WHERE rep=? AND oid>='a:' AND oid<'a;' EXCEPT SELECT * FROM uz_old_authored",arrayOf(rep))
+            if(branch)db.execSQL("INSERT INTO uz_delta SELECT * FROM uz_occurrences WHERE rep=? AND oid IN (SELECT 's:'||id FROM uz_branch)",arrayOf(rep))
             db.execSQL("CREATE TEMP TABLE uz_dirty_positions(fen TEXT PRIMARY KEY)")
             db.execSQL("INSERT OR IGNORE INTO uz_dirty_positions SELECT fen FROM uz_delta")
             db.execSQL("CREATE TEMP TABLE uz_dirty_edges(before_fen TEXT,uci TEXT,PRIMARY KEY(before_fen,uci))")
             db.execSQL("INSERT OR IGNORE INTO uz_dirty_edges SELECT before_fen,uci FROM uz_delta")
+            for((before,uci) in edges)db.execSQL("INSERT OR IGNORE INTO uz_dirty_edges VALUES(?,?)",arrayOf(before,uci))
             db.execSQL("DELETE FROM uz_positions WHERE rep=? AND fen IN (SELECT fen FROM uz_dirty_positions)",arrayOf(rep))
             db.execSQL("DELETE FROM uz_edges WHERE rep=? AND (before_fen,uci) IN (SELECT before_fen,uci FROM uz_dirty_edges)",arrayOf(rep))
             checkpoint("add_delta")
@@ -169,7 +207,7 @@ internal class RepertoireProjectionBuilder(private val db:SQLiteDatabase,private
             } else db.execSQL("INSERT INTO uz_occurrences VALUES(?,?,2,?,0,?,?,?,?,?,?,?,1,?,'Added on this phone.')",values)
         }
     }
-    private fun project(rep:String,incremental:Boolean=false) {
+    private fun project(rep:String,incremental:Boolean=false,notes:Boolean=true) {
         val positions=if(incremental)" AND o.fen IN (SELECT fen FROM uz_dirty_positions)" else ""
         val edges=if(incremental)" AND (o.before_fen,o.uci) IN (SELECT before_fen,uci FROM uz_dirty_edges)" else ""
         val positionOrder="b.active DESC,CASE WHEN b.active=1 THEN b.optional ELSE 0 END,b.origin,b.ordinal"
@@ -192,7 +230,7 @@ internal class RepertoireProjectionBuilder(private val db:SQLiteDatabase,private
                 WHEN MIN(o.origin=2 AND o.kind!='analysis')=1 THEN 'RECONNECTABLE' ELSE 'BLOCKED' END,MIN(PRINTF('%d:%010d:%020d',o.origin,o.source_order,o.ordinal))
             FROM uz_occurrences o LEFT JOIN uz_entries e ON e.rep=o.rep AND e.valid_edge=1 AND e."before"=o.before_fen AND e.uci=o.uci
             WHERE o.rep=? $edges AND ${playableUci("o.uci")} GROUP BY o.rep,o.before_fen,o.uci""",arrayOf(rep))
-        if(incremental)return
+        if(incremental || !notes)return
         // Read order is part of the UI contract. Deduplicate complete comments once at
         // revision build time, never truncate them during a move lookup.
         val columns=RepertoirePositionBook.readColumns(db)

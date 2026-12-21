@@ -44,9 +44,10 @@
       if(page?.last===itemKey(item))el.setAttribute('aria-current','true');
       return el;
     }
+    function boardName(item){return item.fromGames || item.slot?.startsWith('game:')?privacy.text(item.name):item.name;}
     function row(symbol,title,meta,select){
-      const button=action('',select,'shelf-row'),label=element('span',privacy.text(title));
-      if(meta)label.append(element('small',privacy.text(meta)));
+      const button=action('',select,'shelf-row'),label=element('span',title);
+      if(meta)label.append(element('small',meta));
       button.append(icon(symbol),label,icon('\uf105'));
       return button;
     }
@@ -342,21 +343,21 @@
       return {action:'search',fen:q.fen || api.fen(),near:!!q.near,rep:q.rep,file:q.file,analyses:!!q.analyses};
     }
     function gameName(item){
-      const player=side=>[item[side],item[side+'Elo'] && !privacy.linked(item[side])?'('+item[side+'Elo']+')':''].join(' ').trim();
+      const player=side=>[item[side],item[side+'Elo']?'('+item[side+'Elo']+')':''].join(' ').trim();
       const names=['White','Black'].map(player).filter(Boolean).join(' – ');
       const generic=['White','Black'].every(k=>/^(player|opponent|white|black|unknown|\?)?$/i.test(item[k] || ''));
       const title=generic || !names || !item.name.includes(item.White || names)?item.name:names;
-      return privacy.text(title || 'Chapter '+item.n);
+      return title || 'Chapter '+item.n;
     }
     function entry(item,click){
       const el=action('',click,'database-entry');
       const main=element('span',item.n+'. '+gameName(item));
       if(item.Result)main.append(element('b','  '+item.Result));
       const extra=[item.Event,item.Round && '('+item.Round+')',item.Date,item.Opening,item.Variation]
-        .filter(x=>x && !main.textContent.includes(privacy.text(x)));
+        .filter(x=>x && !main.textContent.includes(x));
       if(item.target)extra.unshift(item.distance?'Similar · '+item.distance:'Exact');
       el.append(main);
-      if(extra.length)el.append(element('small',privacy.text(extra.join(' · '))));
+      if(extra.length)el.append(element('small',extra.join(' · ')));
       return mark(el,item);
     }
     const clean=value=>String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
@@ -381,7 +382,7 @@
         if(!rows || seq!==generation)return;
         const words=clean(q.text).split(/\s+/).filter(Boolean);
         const items=rows.filter(item=>words.every(w=>item.search.includes(w)) &&
-          ['White','Black'].every(k=>!q[k] || clean(privacy.text(item[k])).includes(clean(q[k]))));
+          ['White','Black'].every(k=>!q[k] || clean(item[k]).includes(clean(q[k]))));
         counter.textContent=items.length+' / '+source.length+' games';
         results.replaceChildren();
         list(results,items,(item,i)=>entry(item,()=>open(item,items,i)));
@@ -394,7 +395,7 @@
       const byNumber=new Map(matches?.hits.map(hit=>[hit.n,hit]));
       rows=source.filter(item=>!matches || byNumber.has(item.n)).map(item=>({
         ...byNumber.get(item.n),...item,file,rep,count:source.length,courseName:q.name,
-        search:clean(Object.keys(item).map(k=>privacy.field(item,k)).join(' '))
+        search:clean(Object.values(item).join(' '))
       }));
       filter();
     }
@@ -407,7 +408,7 @@
       status.textContent=data.hits.length?'':'No matching lines.';
       const hits=data.hits;
       list(body,hits,hit=>mark(row(hit.rep?'\uf02d':'\uf022',
-        hit.name,[hit.courseName,hit.san,hit.distance?'Similar · '+hit.distance:'Exact'].filter(Boolean).join(' · '),
+        boardName(hit),[hit.courseName,hit.san,hit.distance?'Similar · '+hit.distance:'Exact'].filter(Boolean).join(' · '),
         async()=>{
           if(!hit.rep)return open(hit);
           const items=hits.filter(m=>m.rep===hit.rep);
@@ -425,7 +426,7 @@
         for(const item of group){
           const card=element('div','','saved-card');
           const board=action('',()=>open({slot:item.slot}),'saved-tile');
-          const name=privacy.text(item.name) || 'Analysis';
+          const name=boardName(item) || 'Analysis';
           board.append(thumbnail(item.fen,item.black,item.last),element('span',name));
           const dismiss=action('×',async()=>{
             if(pinned)return show({type:'delete',name:'Delete saved analysis?',item});
@@ -444,7 +445,7 @@
       closed.append(element('summary','Closed PGNs · '+count));
       for(const file of files){
         const line=element('div','','file-row');
-        const title=privacy.text(file.name);
+        const title=file.name;
         const info=file.count+(file.count===1?' chapter':' chapters')+(file.rep?' · Repertoire':'');
         const toggle=async()=>{
           await call({action:'file_visibility',file:file.file,closed:!file.closed});
@@ -491,7 +492,7 @@
         }finally{q.busy=false;}
       }
       function rename(book){
-        const name=input('Repertoire name',privacy.text(book.name)===book.name?book.name:'',()=>{});
+        const name=input('Repertoire name',book.name,()=>{});
         name.type='text';name.maxLength=80;
         const feedback=element('p','');
         present('Rename repertoire',name,feedback,action('Save',async()=>{
@@ -504,7 +505,7 @@
         name.focus();name.select();
       }
       function actions(book,query,hidden){
-        present(privacy.text(book.name),
+        present(book.name,
           ...(!hidden?[option('Open board with this book',()=>board(book.id))]:[]),
           option('Browse chapters',()=>show(query)),
           option('Share PGN…',()=>sharing(query)),
@@ -528,7 +529,7 @@
         }
         const query=(q.text || '').trim().toLocaleLowerCase();
         const matches=books.filter(book=>archived.has(book.id)===hidden &&
-          (!q.filter || hidden || q.filter===book.side) && privacy.text(book.name).toLocaleLowerCase().includes(query));
+          (!q.filter || hidden || q.filter===book.side) && book.name.toLocaleLowerCase().includes(query));
         const toggle=group=>{
           const all=group.every(book=>ids.has(book.id));
           for(const book of group)if(all)ids.delete(book.id);else ids.add(book.id);
@@ -539,7 +540,7 @@
           if(matches.length)defaults.append(action(matches.every(book=>ids.has(book.id))?'Clear shown':'Select shown',()=>toggle(matches)));
         }
         for(const book of matches){
-          const name=privacy.text(book.name);
+          const name=book.name;
           const query={type:'list',rep:book.id,name:book.name};
           const line=element('div','','manager-row');
           if(!hidden){
@@ -575,7 +576,7 @@
       const exit=action('‹',back);exit.setAttribute('aria-label','Back');
       const homeButton=action('',api.goHome);homeButton.setAttribute('aria-label','Home');
       homeButton.append(icon('\uf015'));
-      header.append(exit,element('strong',privacy.text(page.name || 'PGN files')),homeButton);
+      header.append(exit,element('strong',page.name || 'PGN files'),homeButton);
       const body=element('main',''),status=element('p','');
       status.setAttribute('role','status');
       body.append(status);host.replaceChildren(header,body);
@@ -586,7 +587,7 @@
       try {
         const q=next;
         if(q.type==='delete'){
-          status.textContent='Only the saved copy “'+privacy.text(q.item.name)+'” will be deleted.';
+          status.textContent='Only the saved copy “'+boardName(q.item)+'” will be deleted.';
           body.append(action('Delete saved copy',async()=>{
             if(q.item.slot===api.slot()){
               if(!api.detach())throw Error('Could not close the active board.');

@@ -118,6 +118,7 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
         val meta=db.rawQuery("SELECT metadata FROM boards WHERE slot=?",arrayOf(slot)).use {
             require(it.moveToFirst());JSONObject(it.getString(0))
         }
+        if(!meta.isNull("gameId"))meta.put("fromGames",true)
         meta.put("workspace",key).put("title",label).remove("gameId")
         meta.remove("course")
         meta.remove("editedPosition")
@@ -149,7 +150,7 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
             while(r.moveToNext()){
                 if(r.getInt(2)==0 && ++recent>32)break
                 val m=JSONObject(r.getString(1))
-                boards.put(JSONObject().put("slot",r.getString(0)).put("name",m.optString("title")).put("pinned",r.getInt(2)==1)
+                boards.put(JSONObject().put("slot",r.getString(0)).put("name",m.optString("title")).put("fromGames",m.optBoolean("fromGames") || !m.isNull("gameId")).put("pinned",r.getInt(2)==1)
                     .put("ply",m.optJSONArray("cursor")?.length() ?: 0)
                     .put("black",m.optBoolean("black")).put("last",m.optJSONArray("cursor")?.let { it.optString(it.length()-1) })
                     .put("fen",m.optString("previewFen").ifEmpty { preview(db,r.getString(0),m) }))
@@ -409,7 +410,7 @@ internal class StudyShelf(private val studies:StudyDatabase,private val books:Re
                         JSONObject().put("slot",slot).put("target",initial).put("node",0).put("distance",diff)
                     else best[slot] ?: continue
                     if(!analyses)hit.put("file",fileId).put("n",slot.substringAfterLast(':').toInt())
-                    hits.add(hit.put("name",meta.optString("title")).put("ply",meta.optJSONArray("cursor")?.length() ?: 0))
+                    hits.add(hit.put("fromGames",meta.optBoolean("fromGames") || !meta.isNull("gameId")).put("name",meta.optString("title")).put("ply",meta.optJSONArray("cursor")?.length() ?: 0))
                 }
             }
             return JSONArray(hits.sortedBy { it.getInt("distance") })

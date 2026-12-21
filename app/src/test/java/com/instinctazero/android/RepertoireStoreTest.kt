@@ -77,6 +77,53 @@ class RepertoireStoreTest {
             .put("root",root).put("entries",entries).put("fen",pos)
     }
 
+    @Test fun trainerBranchEditsAndUndoMatchAColdRead(){
+        val trainer=OpeningTrainer(store,context.filesDir)
+        val q=JSONObject().put("action","training_stats").put("options",JSONObject().put("ids",JSONArray(listOf("white","black"))))
+        fun checkStats() {
+            assertEquals(OpeningTrainer(store,context.filesDir).handle(q).toString(),trainer.handle(q).toString())
+        }
+        checkStats()
+        for(kind in listOf("information","analysis","main","delete")) {
+            edit(listOf("e2e4","e7e5","g1f3"),kind)
+            checkStats()
+            store.undo(store.undoInfo()!!.getString("token"))
+            checkStats()
+        }
+    }
+
+    @Test fun completedDecisionsAreDatedOncePerBookAndDoNotResetReviews(){
+        val time=200*ReviewSchedule.DAY
+        val trainer=OpeningTrainer(store,context.filesDir){time}
+        val settings=JSONObject().put("ids",JSONArray(listOf("white")))
+        val q=JSONObject().put("action","training_stats").put("options",settings)
+        val first=fen(emptyList());val reply=fen(listOf("e2e4"));val next=fen(listOf("e2e4","e7e5"))
+        assertTrue(store.popularity.bonus(reply)>store.popularity.bonus(fen(listOf("e2e4","f7f6"))))
+        val batch=OpeningBatch(listOf(PlayedOpening("one",time-1000,mapOf(first to "e2e4",next to "f1c4")),
+            PlayedOpening("two",time-2000,mapOf(reply to "e7e5"))),null)
+        val window=trainer.window("owner")!!
+        assertTrue(trainer.ingest(window,batch))
+        assertEquals(1,trainer.handle(q).getInt("new"))
+        val again=OpeningTrainer(store,context.filesDir){time}
+        assertFalse(again.ingest(window,batch))
+        settings.put("ids",JSONArray(listOf("white","black")))
+        again.handle(q)
+        assertTrue(again.ingest(window,OpeningBatch(listOf(PlayedOpening("older",time-3000,mapOf(first to "d2d4"))),null)))
+        again.handle(q)
+        SQLiteDatabase.openDatabase(File(context.filesDir,"opening-reviews.sqlite").path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
+            db.rawQuery("SELECT card,last,due FROM schedule ORDER BY last",null).use { rows ->
+                assertEquals(3,rows.count)
+                while(rows.moveToNext()){
+                    val key=rows.getString(0);val last=rows.getLong(1)
+                    assertEquals(time-(if(key.startsWith("black"))2000 else 1000),last)
+                    assertEquals(if(key.endsWith("g1f3"))600000L else 2*ReviewSchedule.DAY,rows.getLong(2)-last)
+                }
+            }
+        }
+        again.handle(q.put("action","training_options").put("options",settings.put("gameReviews",false)))
+        assertTrue(again.window("owner")==null)
+    }
+
     @Test fun dailyActivityCountsAnswersNotBooksAndSurvivesMidnightDrillsAndReseeding() {
         updateSource { it.execSQL("UPDATE repertoires SET side='white'") }
         addLine(listOf("d2d4"))

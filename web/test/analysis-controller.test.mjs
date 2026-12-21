@@ -41,7 +41,7 @@ test('notation is an inline mainline and introduces structure only for real sibl
   const window={};
   new Function('window',await readFile(new URL('gestures.js',controllerUrl),'utf8'))(window);
   e4.note=JSON.stringify({after:'Keep the centre. [%eval 0.67,28] [Gc8-b7]',before:'[%eval #-5]'});
-  const render = new Function('safe', 'cursor','window','privacy', `${source}; return renderMoves;`)(String,nf3,window,{text:String});
+  const render = new Function('safe', 'cursor','window','privacy','fromGames', `${source}; return renderMoves;`)(String,nf3,window,{text:String},()=>false);
   const mainline = render(root);
   assert.match(mainline,/Keep the centre\./);
   assert.doesNotMatch(mainline,/%eval|Gc8-b7|class="variations"/);

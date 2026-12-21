@@ -79,6 +79,7 @@ window.createOpeningTrainer=function(api){
       '</div>'+
       (!card?btn('initialize','Initialize from games','class="initialize" '+(draft.ids.length?'':'disabled')):'')+
       '<footer>'+continuationPicker()+
+      btn('games','Update reviews from new games<span></span>','role="switch" aria-checked="'+(draft.gameReviews!==false)+'"')+
       btn('replay','Replay from start when backtracking<span></span>','role="switch" aria-checked="'+!!draft.replayBranches+'"')+
       btn('apply',card && changed()?'End session & apply':'Done',draft.ids.length?'':'disabled')+'</footer>';
     picker.hidden=false;app.inert=true;
@@ -426,6 +427,7 @@ window.createOpeningTrainer=function(api){
     if(key==='study' && studyNote())return api.study();
     if(key==='resume')return resume();
     if(key==='next' && (revealed || solved && !autoPending) && !saving && !failed)return continueQuestion();
+    if(key==='games'){draft.gameReviews=draft.gameReviews===false;selection();return;}
     if(key==='replay'){draft.replayBranches=!draft.replayBranches;selection();return;}
     if(key.startsWith('mode-')){draft.continueMode=key.slice(5);selection();return;}
     if(key==='initialize'){
@@ -437,6 +439,7 @@ window.createOpeningTrainer=function(api){
     if(key==='back')return dismiss();
     if(key==='apply'){
       const change=changed();
+      if(options.gameReviews===false && draft.gameReviews)draft.gamesFrom=Date.now();
       options=draft;dismiss();
       if(change && card)stop();
       summary='';refreshStats();paint();api.refresh();
@@ -451,6 +454,7 @@ window.createOpeningTrainer=function(api){
     if(key==='save')draft.groups=draft.groups.some(matches)?draft.groups.filter(g=>!matches(g)):[...draft.groups,[...draft.ids]];
     selection();
   }
+  window.InstinctaZero.onOpeningGames=()=>{if(origin && !card && !busy)refreshStats();};
   api.panel.addEventListener('click',action);
   picker.onclick=tools.onclick=action;title.onclick=choose;
   return {open(info){
