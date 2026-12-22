@@ -288,7 +288,7 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
             val days=familiarity[previous.fen] ?: familiarity[previous.parent?.fen] ?: 0L
             when { days>=30 -> 65;days>=7 -> 100;days>=1 -> 145;else -> 195 }
         }
-        return result.put("token",token()).put("name",card.name).put("fen",card.before.fen)
+        return result.put("token",token()).put("name",card.name).put("fen",card.before.fen).put("game",card.game)
             .put("answer",card.move).put("san",card.san).put("rep",card.rep)
             .put("reps",JSONArray(question.cards.map { it.rep }.distinct())).put("answers",answers)
             .put("bookReplies",JSONObject(store.withLazySource { bookReplies(it(),question.cards) }))

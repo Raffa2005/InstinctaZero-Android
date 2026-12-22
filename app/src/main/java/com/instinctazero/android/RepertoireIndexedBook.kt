@@ -107,7 +107,7 @@ internal class RepertoireIndexedBook(private val db:SQLiteDatabase,private val r
             val label=adjustments(before)[uci]?.kind
             if(label=="information" || label=="refutation")return@getOrPut true
             if(label=="main" || label=="alternative" || label=="analysis" || deleted(edge))return@getOrPut false
-            if(edge.kind=="refutation")return@getOrPut true
+            if(edge.kind=="refutation" || edge.kind=="information")return@getOrPut true
             if(edge.active && !edge.optional || !hasGlyphs)return@getOrPut false
             db.rawQuery("""SELECT n.nags FROM uz_occurrences o LEFT JOIN nodes n ON o.origin=0 AND o.ordinal=n.id
                 WHERE o.rep=? AND o.before_fen=? AND o.uci=? AND o.allowed=1 AND o.active=?""",
@@ -147,6 +147,7 @@ internal class RepertoireIndexedBook(private val db:SQLiteDatabase,private val r
         return when {
             state==Transition.BLOCKED -> "excluded"
             state==Transition.ACTIVE -> if(converges(before,fen)) "transposition" else "theory"
+            !active && edge?.kind=="information" -> "informational-line"
             state==Transition.INFORMATIONAL && edge?.kind=="punishment" -> "punishment"
             state==Transition.INFORMATIONAL && active && edge?.kind!="refutation" -> "info-transposition"
             state==Transition.INFORMATIONAL && edge?.kind=="refutation" -> "refutation"

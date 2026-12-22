@@ -38,7 +38,7 @@
 #training button:active,.practice-tools button:active{background:#345751;color:white}
 .practice-name,.practice-tools,
 #app.practising [data-study-title],#app.practising #chapter-nav,
-.practising [data-tab=info],.practising [data-action=menu]{display:none}
+.practising [data-tab=info]{display:none}
 .practising .game-title{flex:1}
 .practising .practice-name{display:flex;align-items:center;gap:10px;max-width:100%;height:46px;color:#eee;background:transparent;font:16px Noto;border:none;padding:0 10px 0 0}
 .practice-name span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -52,7 +52,8 @@
 .practice-tools[data-result]:not([data-result=""]) [data-train=stop]{background:#0002;color:inherit}
 .practice-tools>span~button{flex:none;padding:0 13px;font-size:14px}
 .practice-tools>span+button:last-child{min-width:35%}
-.practising .actions button{width:20%}
+.lesson-note button[data-token]{display:inline-block;vertical-align:baseline;line-height:1.55;font:inherit;border:0;border-radius:4px;padding:0 3px;margin:1px 0;background:#111b1d;color:transparent;user-select:none}
+.lesson-note button[data-token]:active{background:#52756f}
 #app.practising .cg-board{background:#dce7dc conic-gradient(#709696 25%,#dce7dc 0 50%,#709696 0 75%,#dce7dc 0) 0 0/25% 25%}
 /* Leave selected squares and legal targets to the regular analysis board. */
 .practising .cg-board square.last-move:not(.selected):not(.move-dest){background-color:rgba(251,218,101,.48)}

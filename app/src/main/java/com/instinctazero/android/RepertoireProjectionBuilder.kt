@@ -82,9 +82,14 @@ internal class RepertoireProjectionBuilder(private val db:SQLiteDatabase,private
         }
         val allowed=if(masked)"COALESCE(m.allowed,0)" else "1"
         val optional=if(masked)"n.line_alternative=1 OR COALESCE(m.optional,0)=1" else "n.line_alternative=1"
+        // Private course rules travel with the source index. Never parse (or ship)
+        // the author's prose. A saved personal choice overrides just its own edge.
+        val course=if("rule_ids" in columns)"""n.kind='analysis' AND n.rule_ids LIKE '%"course-choice-%'""" else "0"
+        val chosen="""EXISTS(SELECT 1 FROM uz_entries g WHERE g.rep=n.repertoire_id AND g.valid_edge=1
+            AND g."before"=$before AND g.uci=n.uci AND g.kind IN ('main','alternative') AND g.deleted IS NOT 1 AND g.added IS NOT 1)"""
         db.execSQL("""INSERT INTO uz_occurrences SELECT n.repertoire_id,'s:'||n.id,0,n.id,$order,n.path_id,$before,n.fen,COALESCE(n.uci,''),COALESCE(n.san,''),
-            n.theory=1 AND $allowed AND COALESCE(m.role,'')='',($optional),$allowed,
-            COALESCE(NULLIF(m.role,''),CASE WHEN n.kind='refutation' AND p.kind='refutation'
+            (n.theory=1 OR ($course AND $chosen)) AND $allowed AND COALESCE(m.role,'')='',($optional),$allowed,
+            COALESCE(NULLIF(m.role,''),CASE WHEN $course THEN 'information' WHEN n.kind='refutation' AND p.kind='refutation'
                 THEN CASE WHEN (SELECT kind FROM nodes WHERE id=p.parent_id)='refutation' THEN 'analysis' ELSE 'punishment' END ELSE n.kind END),COALESCE(n.reason,'')
             FROM nodes n LEFT JOIN nodes p ON p.id=n.parent_id LEFT JOIN uz_masks m ON m.id=n.id WHERE n.repertoire_id=? $scope""",arrayOf(rep))
     }
@@ -196,11 +201,24 @@ internal class RepertoireProjectionBuilder(private val db:SQLiteDatabase,private
                 states[node.key]=Flags(true,optional);reach(node.fen,optional)
             }
         }
+        // Personal lines have no PGN parent IDs. Carry the illustrative context
+        // down inactive edges only; a genuine active transposition ends it.
+        val illustrated=hashSetOf<String>()
+        val pending=ArrayDeque(all.filter { !it.deleted && it.kind=="information" }.map { it.fen })
+        while(pending.isNotEmpty()){
+            val fen=pending.removeFirst()
+            if(fen in reachable || !illustrated.add(fen))continue
+            for(child in edges[fen].orEmpty())if(!child.deleted && child.kind!="analysis")pending.add(child.fen)
+        }
         for(node in all) {
             val before=if(node.scope=="position")node.before else byKey[node.parent]?.fen ?: db.rawQuery("SELECT fen FROM uz_occurrences WHERE rep=? AND path=? ORDER BY ordinal LIMIT 1",arrayOf(rep,node.parent)).use { if(it.moveToFirst())it.getString(0) else "" }
             val flags=states[node.key] ?: Flags(false)
             val values=arrayOf<Any>(rep,"a:"+node.key,node.ordinal,node.key,RepertoireStore.position(before),RepertoireStore.position(node.fen),node.uci,node.san,if(flags.active)1 else 0,if(flags.optional)1 else 0,
-                if(!flags.active && before in mistakes && node.kind !in classified)"punishment" else node.kind)
+                when {
+                    !flags.active && before in illustrated && node.kind !in classified -> "information"
+                    !flags.active && before in mistakes && node.kind !in classified -> "punishment"
+                    else -> node.kind
+                })
             if(incremental) {
                 if(previous["a:"+node.key]==values.map {it.toString()})continue
                 db.execSQL("INSERT OR REPLACE INTO uz_occurrences VALUES(?,?,2,?,0,?,?,?,?,?,?,?,1,?,'Added on this phone.')",values)
@@ -220,7 +238,8 @@ internal class RepertoireProjectionBuilder(private val db:SQLiteDatabase,private
         fun edgeBest(column:String)="(SELECT b.$column FROM uz_occurrences b WHERE b.rep=o.rep AND b.before_fen=o.before_fen AND b.uci=o.uci ORDER BY $edgeOrder LIMIT 1)"
         db.execSQL("""INSERT INTO uz_edges SELECT o.rep,o.before_fen,o.uci,${edgeBest("fen")},${edgeBest("san")},MAX(o.active),
             CASE WHEN MAX(o.active)=1 THEN MIN(CASE WHEN o.active=1 THEN o.optional ELSE 1 END) ELSE 0 END,
-            CASE WHEN MAX(o.active)=1 THEN 'repertoire' WHEN e.kind IN ('information','refutation') THEN e.kind WHEN ${edgeBest("kind")} IN ('repertoire','alternative') THEN 'analysis' ELSE ${edgeBest("kind")} END,
+            CASE WHEN MAX(o.active)=1 THEN 'repertoire' WHEN e.kind IN ('information','refutation') THEN e.kind
+                 WHEN MAX(o.kind='information' AND o.allowed=1)=1 THEN 'information' WHEN ${edgeBest("kind")} IN ('repertoire','alternative') THEN 'analysis' ELSE ${edgeBest("kind")} END,
             CASE WHEN e.kind='analysis' THEN 'Excluded from this repertoire.'
                  WHEN e.kind='information' THEN 'Illustrative line. Not scheduled for review.'
                  WHEN e.kind='refutation' THEN 'Mistake. Only the response can be practised.' ELSE ${edgeBest("reason")} END,

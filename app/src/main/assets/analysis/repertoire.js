@@ -39,11 +39,12 @@
     function save() { native()?.saveRepertoireSettings?.(JSON.stringify(settings)); }
     // Position membership, not the move order, determines whether the book changes.
     // Keep source edge classifications intact, including informational coverage.
-    function arrival(rep){
+    function arrival(rep,contextual=true){
       const kind=rep.arrival;
       const side=rep.side || catalog.find(b=>b.id===rep.id)?.side;
       const after=rep.fen?.split(' ')[1];
       const opponent=side && after===side[0];
+      if(kind==='informational-line' || (contextual && rep.illustrated))return 'information';
       if(!opponent && rep.badChoice)return kind==='info-transposition' && !rep.from_theory?'info-transposition':'information';
       if(kind==='info-transposition')return rep.from_theory?'theory':'transposition';
       if(kind==='punishment' || kind==='information' || kind==='refutation')return 'theory';
@@ -63,13 +64,16 @@
     function updateMarker() {
       const fen=api.context().fen,ids=selected();
       const edge=incoming(api.context());
-      const kinds=ids.map(id=>arrivals.get(id+'|'+edge) ?? (markerCache.get(id+'\n'+fen)?.theory?'theory':''));
+      // A refutation can have the same last edge as another route. Only
+      // the history-keyed result, never the shared edge cache, knows that.
+      const kinds=ids.map(id=>results.some(rep=>rep.id===id && rep.fen===fen && rep.illustrated)
+        ?'information':arrivals.get(id+'|'+edge) ?? (markerCache.get(id+'\n'+fen)?.theory?'theory':''));
       const kind=['theory','transposition','info-transposition','information'].find(k=>kinds.includes(k)) || '';
       if(suspended){api.marker?.('',false);return;}
       api.marker?.(markerEnabled() && api.hasMoves() ? kind : '',atBookEnd(ids,fen));
     }
     function rememberMarkers(data,edge=incoming(api.context())) {
-      for(const rep of data)if(rep.arrival!=null && edge)arrivals.set(rep.id+'|'+edge,arrival(rep));
+      for(const rep of data)if(rep.arrival!=null && edge)arrivals.set(rep.id+'|'+edge,arrival(rep,false));
       while(arrivals.size>2048)arrivals.delete(arrivals.keys().next().value);
       for(const rep of data)if(rep.fen && typeof rep.theory==='boolean'){
         const key=rep.id+'\n'+rep.fen;markerCache.delete(key);markerCache.set(key,{theory:rep.theory,end_of_line:!!rep.end_of_line});
@@ -236,7 +240,7 @@
       }).join('');
     }
     function helpHtml() {
-      return '<div class="rep-guide"><h3>Comments as you go</h3><p>The position’s note appears above the continuations. Tap it to read the full comment, or tap a comment bubble beside a move to read ahead without playing it. Distinct source comments are kept, including notes reached through other move orders.</p><h3>Theory and alternatives</h3><p>The book follows the board position, not your move order. Transpositions automatically show all recorded continuations and position comments; your played game stays unchanged. Main repertoire moves have no extra label. Alternatives are valid choices by your repertoire colour. Opponent replies keep regular labels. The grey book marks a known mistake among your choices. Ordinary course examples, follow-ups and opponent moves keep a normal book. Training includes your clear reply to an opponent’s informational move, never asks you to play your own inaccuracy, and skips model-game tails. Exclude blocks extending that route until restored. A move covered elsewhere at the same position is still a book move.</p><h3>Book markers</h3><p>A book marks a covered position in a selected repertoire, including transpositions. A small finish flag means none of the selected repertoires lists a continuation, including informational moves. Known positions show their marker immediately; visited positions are cached. Turn markers off here if you prefer a plain board.</p><h3>Separate or combined</h3><p>Choose one or several repertoires. Combined shows each move once; comments and adjustments retain their source. The focused view only filters the move list; board markers check all selected repertoires.</p><h3>Adjust safely</h3><p>Use the sliders beside a move to choose the main recommendation, make another choice optional, delete it, or restore its original label. If imported choices are all alternatives, they are left unranked until you choose a main recommendation. Deleted moves disappear from this repertoire at every transposition. Their dependent data stays recoverable: Undo or Deleted moves in settings restores the route; independent routes stay available. New adjustments apply to that position and move in the chosen repertoire, regardless of move order. A later transposition can rejoin an independently covered position. To extend a line, play a new move or sequence on the board, then tap <b>Add move</b> or <b>Add line</b> below the continuations. The closest covered repertoire is chosen automatically; a tie still asks. The destination is shown before adding. Uncovered moves become ordinary local repertoire moves, including when the source route is informational. Deliberately deleted or excluded moves must be restored first. Create and rename your own repertoires in Home → Repertoire library. Use Write / edit comment beside an adjusted move or in position settings. Comments follow the position through transpositions; Restore source text brings back the unchanged PGN notes. Edits save on this phone immediately and back up privately to your paired PC when reachable. Home → Repertoire library → Backups and restore lists up to 100 versions. A restore first backs up current edits. On a replacement phone, pair the same PC, download its library, then restore a version. Tap <b>Undo</b> after a change, or <b>Undo last repertoire change</b> in settings later—even after restarting. It reverses the whole last edit without moving the analysis board. One step, no redo; changes made before v0.7.3 have no undo record. Source PGNs and archived Lichess games are never rewritten. In the Repertoire tab, the return button also jumps to your nearest earlier repertoire choice or departure position, including transpositions. Other tabs retain notation-only Return to mainline.</p></div>';
+      return '<div class="rep-guide"><h3>Comments as you go</h3><p>The position’s note appears above the continuations. Tap it to read the full comment, or tap a comment bubble beside a move to read ahead without playing it. Distinct source comments are kept, including notes reached through other move orders.</p><h3>Theory and alternatives</h3><p>The book follows the board position, not your move order. Transpositions automatically show all recorded continuations and position comments; your played game stays unchanged. Main repertoire moves have no extra label. Alternatives are valid choices by your repertoire colour. Opponent replies keep regular labels. The grey book follows an informational sideline until it returns to regular theory. It does not mean each move is a mistake. Training includes your clear reply to an opponent’s informational move, never asks you to play your own inaccuracy, and skips model-game tails. Exclude blocks extending that route until restored. A move covered elsewhere at the same position is still a book move.</p><h3>Book markers</h3><p>A book marks a covered position in a selected repertoire, including transpositions. A small finish flag means none of the selected repertoires lists a continuation, including informational moves. Known positions show their marker immediately; visited positions are cached. Turn markers off here if you prefer a plain board.</p><h3>Separate or combined</h3><p>Choose one or several repertoires. Combined shows each move once; comments and adjustments retain their source. The focused view only filters the move list; board markers check all selected repertoires.</p><h3>Adjust safely</h3><p>Use the sliders beside a move to choose the main recommendation, make another choice optional, delete it, or restore its original label. If imported choices are all alternatives, they are left unranked until you choose a main recommendation. Deleted moves disappear from this repertoire at every transposition. Their dependent data stays recoverable: Undo or Deleted moves in settings restores the route; independent routes stay available. New adjustments apply to that position and move in the chosen repertoire, regardless of move order. A later transposition can rejoin an independently covered position. To extend a line, play a new move or sequence on the board, then tap <b>Add move</b> or <b>Add line</b> below the continuations. The closest covered repertoire is chosen automatically; a tie still asks. The destination is shown before adding. Uncovered moves become ordinary local repertoire moves, including when the source route is informational. Deliberately deleted or excluded moves must be restored first. Create and rename your own repertoires in Home → Repertoire library. Use Write / edit comment beside an adjusted move or in position settings. Comments follow the position through transpositions; Restore source text brings back the unchanged PGN notes. Edits save on this phone immediately and back up privately to your paired PC when reachable. Home → Repertoire library → Backups and restore lists up to 100 versions. A restore first backs up current edits. On a replacement phone, pair the same PC, download its library, then restore a version. Tap <b>Undo</b> after a change, or <b>Undo last repertoire change</b> in settings later—even after restarting. It reverses the whole last edit without moving the analysis board. One step, no redo; changes made before v0.7.3 have no undo record. Source PGNs and archived Lichess games are never rewritten. In the Repertoire tab, the return button also jumps to your nearest earlier repertoire choice or departure position, including transpositions. Other tabs retain notation-only Return to mainline.</p></div>';
     }
     function commentList(entries) {
       const unique = new Map();
@@ -258,7 +262,13 @@
     // The blue teaching arrow points ahead; commentary follows the board.
     // A cached child becomes eligible only once its position is on screen.
     let lessonCache;
-    function lessonNotes(){
+    function lessonNotes(answer){
+      if(answer){
+        const entries=visible().filter(rep=>rep.fen===api.context().fen).flatMap(rep=>
+          (rep.moves || []).filter(m=>m.uci===answer).map(move=>({rep,move})));
+        const notes=[...lessonNotes().notes,...commentList(entries)];
+        return {notes:[...new Map(notes.map(n=>[n.text,n])).values()]};
+      }
       const fen=api.context().fen;
       if(lessonCache?.data===results && lessonCache.fen===fen)return lessonCache;
       const current=visible().filter(rep=>rep.fen===fen).map(rep=>({rep,move:rep}));

@@ -420,6 +420,32 @@ class RepertoireStoreTest {
         assertEquals(2,engine.handle(q).getJSONArray("answers").length())
     }
 
+    @Test fun courseChoiceKeepsTheWholeExampleReadableButNotScheduled() {
+        val path=listOf("e2e4","e7e5","g1f3","b8c6")
+        fun refresh()=updateSource { db ->
+            db.execSQL("ALTER TABLE nodes ADD COLUMN rule_ids TEXT DEFAULT '[]'")
+            db.execSQL("""UPDATE nodes SET theory=0,kind='analysis',rule_ids='["course-choice-fixture"]' WHERE id BETWEEN 2 AND 5""")
+            db.execSQL("INSERT INTO nodes(id,parent_id,repertoire_id,path_id,uci,san,kind,theory,line_alternative,reason,comment,fen) VALUES(9,1,'white','other','d2d4','d4','repertoire',1,0,'','','${fen(listOf("d2d4"))}')")
+        }
+        refresh()
+        for(i in 1..path.size){
+            val pos=store.lookup(request(path.take(i)).put("edgeHints",true)).getJSONArray("results").getJSONObject(0)
+            assertEquals("informational-line",pos.getString("arrival"))
+            assertTrue(pos.getJSONArray("comments").length()>0)
+            assertEquals(i==1,pos.getBoolean("badChoice"))
+        }
+        val q=JSONObject().put("action","training_start").put("branch",root)
+            .put("options",JSONObject().put("ids",JSONArray(listOf("white"))))
+        val first=OpeningTrainer(store,context.filesDir).handle(q)
+        assertEquals("d2d4",first.getString("answer"))
+        assertEquals(1,first.getJSONArray("answers").length())
+        store.install(bytes.inputStream(),RepertoireStore.hash(bytes))
+        edit(path.take(1),"main")
+        refresh()
+        assertTrue(result(path.take(1)).getBoolean("theory"))
+        assertFalse(result(path.take(2)).getBoolean("theory"))
+    }
+
     @Test fun reviewIncludesOpponentIllustrationsButNotOwnMistakesOrExcludedMoves() {
         val trainer=OpeningTrainer(store,context.filesDir)
         val options=JSONObject().put("ids",JSONArray(listOf("white"))).put("alternatives",true)

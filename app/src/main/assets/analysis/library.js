@@ -125,7 +125,7 @@
     function begin(){
       if(page)page.scroll=scroll();
     }
-    async function open(query,items=null,at=-1,current=null){
+    async function open(query,items=null,at=-1,current=null,visit=null){
       const epoch=++generation;
       if(!api.save())return;
       const fromList=!host.hidden;
@@ -149,6 +149,7 @@
         while(node){path.push(node.u);node=nodes.get(node.p);}
         state.cursor=path.reverse();state.tab='moves';
       }
+      if(visit)return visit(state);
       const old=sequence, prior=index;
       sequence=items;index=at;
       if(!api.open(state)){sequence=old;index=prior;throw Error('Could not load this chapter.');}
@@ -671,7 +672,39 @@
       parents.length=stack.length=0;page=sequence=origin=null;home=false;
       if(!host.hidden)close();
     }
-    return {received,call,back,clear,open,dismiss,paste,
+    // A training excursion is a board, not a new library or a new quiz.
+    // Keep the original chapter/list stack intact until Back.
+    function detach(){
+      const saved={page,sequence,index,home,origin,nativeBoard,stack:stack.splice(0),parents:parents.splice(0)};
+      page=sequence=origin=null;index=-1;home=nativeBoard=false;
+      return ()=>{
+        ++generation;
+        ({page,sequence,index,home,origin,nativeBoard}=saved);
+        stack.splice(0,stack.length,...saved.stack);
+        parents.splice(0,parents.length,...saved.parents);
+      };
+    }
+    function trainingMenu(course,ids,analyse,visit,current){
+      const epoch=generation,fen=api.fen();
+      const valid=()=>epoch===generation && current();
+      async function source(){
+        const selected=course.rep?[course.rep]:ids;
+        if(!selected.length)return api.notice('Select a repertoire first');
+        try{
+          const matches=[];
+          for(const rep of selected){
+            const {hits}=await call({action:'search',rep,fen});
+            if(!valid())return;
+            matches.push(...hits);
+          }
+          if(!matches.length)return api.notice('No course game at this position');
+          const hit=matches.find(h=>h.n===course.game && h.rep===course.rep) || matches[0];
+          await open(hit,null,-1,current,visit);
+        }catch(_){if(current())api.notice('Could not open the course game');}
+      }
+      present('Training',option('Analyse position',analyse),option('Open in course PGN',source));
+    }
+    return {received,call,back,clear,open,dismiss,paste,trainingMenu,detach,
       title:(name,course)=>present(name,...(course?[option('Show in course',course)]:[])),
       visible:()=>!host.hidden,
       fromManager:()=>{if(!host.hidden){begin();nativeBoard=true;close();}},

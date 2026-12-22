@@ -374,7 +374,15 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
                 if(request.optBoolean("edgeHints")){
                     if(history.size>=2){
                         val before=history[history.lastIndex-1]
-                        current.put("badChoice",book.badChoice(before,moves.last())).put("arrival",book.arrival(before,moves.last(),fen)).put("from_theory",book.active(before))
+                        val arrival=book.arrival(before,moves.last(),fen)
+                        // A source refutation may become "punishment" or "analysis"
+                        // later in the line. Carry the marker, not a mistake label,
+                        // from the last active position on this specific route.
+                        val illustrated=anchor in 0 until moves.lastIndex && arrival in listOf("punishment","information","refutation") &&
+                            history[anchor].substringAfter(' ').first()==current.getString("side").first() &&
+                            book.badChoice(history[anchor],moves[anchor])
+                        current.put("badChoice",book.badChoice(before,moves.last())).put("arrival",arrival)
+                            .put("illustrated",illustrated).put("from_theory",book.active(before))
                     }
                 }else for(field in listOf("moves","deleted_moves")){
                     val rows=current.getJSONArray(field)

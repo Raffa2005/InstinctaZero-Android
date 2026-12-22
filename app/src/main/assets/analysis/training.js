@@ -159,6 +159,21 @@ window.createOpeningTrainer=function(api){
       api.current()!==point && api.current()!==answerNode);
   }
   let lastDashboard,shownNode;
+  // A missed answer is already on the board as an arrow. Hide the following
+  // notation, not the explanation, and remember taps through grade callbacks.
+  const exposed=new Set();
+  const notation=/(?:\b\d+\s*\.{1,3}\s*|…\s*|\b)(?:[O0]-[O0](?:-[O0])?|[KQRBN][a-h]?[1-8]?[-x×]?[a-h][1-8]|[a-h](?:[1-8]?[-x×][a-h])?[1-8](?:=?[QRBN])?)\b[+#?!]*/g;
+  function explanation(text,note){
+    let html='',start=0;
+    for(const match of text.matchAll(notation)){
+      const key=api.current().id+':'+note+':'+match.index;
+      html+=safe(text.slice(start,match.index));
+      const move=safe(match[0]);
+      html+=exposed.has(key)?move:'<button data-train="reveal" data-token="'+key+'" aria-label="Reveal move">'+move+'</button>';
+      start=match.index+match[0].length;
+    }
+    return html+safe(text.slice(start));
+  }
   function dashboard(){
     const n=stats?.positions || 0;
     const label=card?(scoped?'Branch':'All positions'):scoped?'This branch':'All positions';
@@ -169,8 +184,11 @@ window.createOpeningTrainer=function(api){
       '<svg class="progress-track" aria-hidden="true"><rect width="100%" height="100%"/><rect class="learning" width="'+100*(stats.known+stats.learning)/(n||1)+'%" height="100%"/><rect class="known" width="'+100*stats.known/(n||1)+'%" height="100%"/></svg>'+
       '<div class="progress-grid">'+['known','learning','new','due'].map(k=>'<div class="'+k+'"><b>'+number(stats[k])+'</b><span>'+k+'</span></div>').join('')+'</div>'+daily+'</section>':mode;
     const note=summary || (importing?busy:'');
-    const comments=studyNote()?api.lessonNotes().notes.map(n=>
-      '<p class="lesson-note">'+safe(api.privateText(n.text))+'</p>').join(''):'';
+    const missed=revealed && (api.current()===point || api.current()===answerNode);
+    const comments=studyNote() || missed?api.lessonNotes(missed && api.current()===point?revealed:null).notes.map((n,i)=>{
+      const text=api.privateText(n.text);
+      return '<p class="lesson-note">'+(missed?explanation(text,i):safe(text))+'</p>';
+    }).join(''):'';
     const actions=exploring()?api.studyActions():'';
     const html='<div class="training-dashboard">'+comments+actions+output+
       (note?'<p role="status">'+safe(note)+'</p>':'')+'</div>';
@@ -232,7 +250,7 @@ window.createOpeningTrainer=function(api){
   }
   let lastTitle,lastTools;
   function paint(){
-    if(!origin)return;
+    if(!origin || !app.classList.contains('practising'))return;
     const ids=options.ids || [],single=books.find(b=>b.id===ids[0]);
     const label=card?safe(api.privateText(card.name)):ids.length===1 && single?name(single):ids.length?ids.length+' repertoires':'Training';
     title.disabled=!books.length || !!busy || saving || failed;
@@ -313,7 +331,8 @@ window.createOpeningTrainer=function(api){
     answered.add(answer.uci);revealed=answer.uci;
     pauseMove=answer.lineEnd?answer.uci:null;
     message='Missed · '+answer.san;
-    api.arrows();
+    exposed.clear();
+    api.stats();api.refresh();api.arrows();
     saveAnswer(answer.uci,false,()=>{});
     paint();
   }
@@ -423,6 +442,7 @@ window.createOpeningTrainer=function(api){
   function action(e){
     const button=e.target.closest('[data-train]');if(!button || button.disabled || !origin)return;
     const key=button.dataset.train;
+    if(key==='reveal'){exposed.add(button.dataset.token);dashboard();return;}
     if(key==='activity')return activity(0);
     if(key==='earlier')return activity(week+1);
     if(key==='later')return activity(week-1);
@@ -483,6 +503,8 @@ window.createOpeningTrainer=function(api){
     get locked(){return !!(walking || card && (saving || failed || busy));},
     get arrow(){return card && !solved && api.current()===point?revealed || lesson?.uci:null;},
     get feedback(){return !!revealed;},
+    get canVisit(){return loaded && !busy && !saving && !failed && !tail;},
+    get course(){return {rep:card?.rep,game:card?.game};},
     get atPause(){
       const node=api.current();
       return !!pauseMove && (node===answerNode || node.parent===point && api.uci(node)===pauseMove);
