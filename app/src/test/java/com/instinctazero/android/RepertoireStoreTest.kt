@@ -77,6 +77,52 @@ class RepertoireStoreTest {
             .put("root",root).put("entries",entries).put("fen",pos)
     }
 
+    @Test fun modelGameReplyAtTaimanovForkIsNotAMissOrAMandatoryLine(){
+        val path="e2e4 c7c5 g1f3 e7e6 b2b3"
+        val fen=route(path).getString("fen")
+        updateSource { db ->
+            var id=200
+            for((move,model) in listOf("a7a6" to true,"b8c6" to false)) {
+                val line="$path $move"
+                val entries=route(line).getJSONArray("entries")
+                var parent=101
+                for((i,uci) in line.split(" ").withIndex()) {
+                    db.execSQL("INSERT INTO nodes VALUES(?,?,'black',?,?,?,?,?,0,'','',?)",
+                        arrayOf<Any>(++id,parent,"path-$id",uci,if(i==5)if(model)"a6" else "Nc6" else uci,
+                            if(model)"model_game" else "repertoire",if(model)0 else 1,entries.getJSONObject(i).getString("fen")))
+                    parent=id
+                }
+            }
+        }
+        val q=JSONObject().put("action","training_start").put("branch",fen)
+            .put("options",JSONObject().put("ids",JSONArray(listOf("black"))))
+        val trainer=OpeningTrainer(store,context.filesDir)
+        fun choices()=trainer.handle(q)
+        val moves=store.lookup(route(path)).getJSONArray("results").getJSONObject(0).getJSONArray("moves")
+        assertEquals(2,moves.length())
+        val first=choices()
+        assertEquals("b8c6",first.getString("answer"))
+        assertEquals(1,first.getJSONArray("answers").length())
+        assertEquals("a6",first.getJSONObject("bookReplies").getString("a7a6"))
+        val played=PlayedOpening("example",System.currentTimeMillis()-1000L,mapOf(fen to "a7a6"))
+        trainer.ingest(trainer.window("owner")!!,OpeningBatch(listOf(played),null))
+        assertTrue(choices().getBoolean("new")) // No false miss on the unplayed ...Nc6
+        fun adjust(kind:String)=store.edit(route(path).put("history",route("$path a7a6").getJSONArray("history")).put("kind",kind))
+        adjust("alternative")
+        val promoted=choices()
+        assertEquals(2,promoted.getJSONArray("answers").length())
+        assertFalse(promoted.getJSONObject("bookReplies").has("a7a6"))
+        val grade=JSONObject().put("action","training_grade").put("correct",true).put("uci","a7a6")
+        assertTrue(trainer.handle(grade.put("token",promoted.getString("token"))).has("due"))
+        store.undo(undoToken())
+        for(kind in listOf("information","analysis","delete")) {
+            adjust(kind)
+            assertFalse(choices().getJSONObject("bookReplies").has("a7a6"))
+            store.undo(undoToken())
+        }
+        assertEquals("a6",OpeningTrainer(store,context.filesDir).handle(q).getJSONObject("bookReplies").getString("a7a6"))
+    }
+
     @Test fun trainerBranchEditsAndUndoMatchAColdRead(){
         val trainer=OpeningTrainer(store,context.filesDir)
         val q=JSONObject().put("action","training_stats").put("options",JSONObject().put("ids",JSONArray(listOf("white","black"))))

@@ -125,7 +125,7 @@ internal class RepertoireStore(context: Context, checkpoint: (String) -> Unit = 
     private fun source():SQLiteDatabase { prepareUnified();return openDatabase(unified.file) }
     /** A fully cached request needs no connection. A miss shares one connection, closed
      * even on cancellation; no handle survives an atomic source replacement. */
-    private fun <T> withLazySource(block: (() -> SQLiteDatabase?) -> T): T {
+    internal fun <T> withLazySource(block: (() -> SQLiteDatabase) -> T): T {
         val database = lazy(LazyThreadSafetyMode.NONE) { source() }
         try { return block { database.value } }
         finally { if (database.isInitialized()) database.value?.close() }

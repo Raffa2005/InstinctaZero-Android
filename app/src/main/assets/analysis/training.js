@@ -341,7 +341,7 @@ window.createOpeningTrainer=function(api){
     if(playingReply)return true;
     if(!card || solved || api.current()!==point || failed || saving || busy || draft)return;
     const answer=remaining.find(a=>a.uci===uci);
-    if(!answer && uci!==revealed && card.answers.some(a=>a.uci===uci)){
+    if(!answer && uci!==revealed && answered.has(uci)){
       if(!revealed)message='Already played · Try another';
       paint();
       return false;
@@ -355,7 +355,15 @@ window.createOpeningTrainer=function(api){
       return true;
     }
     if(revealed || (lesson && uci!==lesson.uci))return;
-    if(!answer){miss();return false;}
+    if(!answer){
+      const bookMove=card.bookReplies?.[uci];
+      if(!bookMove){miss();return false;}
+      // Study this valid continuation without grading a different move. Next
+      // returns to the outstanding answers, just like between alternatives.
+      answered.add(uci);solved=true;autoPending=false;tail=null;pauseMove=null;
+      message='✓ '+bookMove+' · Book move';
+      return true;
+    }
     answered.add(uci);remaining=remaining.filter(a=>a!==answer);
     solved=true;
     pauseMove=answer.lineEnd?uci:null;

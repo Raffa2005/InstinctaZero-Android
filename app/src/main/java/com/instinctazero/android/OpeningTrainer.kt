@@ -195,6 +195,22 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
         changed
     }
 
+    // Resolve only the position on screen (or an actual game deviation).
+    // Do not generate legal re-entries for every position when building a queue.
+    private fun bookReplies(db:SQLiteDatabase,cards:List<Card>):Map<String,String> {
+        val fen=cards.first().before.fen
+        val required=cards.mapTo(hashSetOf()) { it.move }
+        return buildMap {
+            for(rep in cards.map { it.rep }.distinct()){
+                val book=RepertoireIndexedBook(db,rep)
+                for(edge in book.edges(fen)){
+                    if(edge.uci in required || "$rep|$fen|${edge.uci}" in disabled)continue
+                    if(book.coveredReply(edge))put(edge.uci,edge.san)
+                }
+            }
+        }
+    }
+
     private fun applyGames(cards:List<Card>) {
         if(!pendingReviews)return
         database().use { db ->
@@ -209,27 +225,31 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
             val counts=hashMapOf<String,Int>()
             db.beginTransaction()
             try {
-                db.rawQuery("SELECT rowid,at,fen,move,counted FROM played WHERE rowid>? ORDER BY at,rowid",arrayOf(start.toString())).use { rows ->
-                    while(rows.moveToNext()){
-                        val row=rows.getLong(0)
-                        val at=rows.getLong(1)
-                        val fen=rows.getString(2)
-                        val move=rows.getString(3)
-                        val answers=byFen[fen] ?: continue
-                        if(rows.getInt(4)==0) {
-                            counts[fen]=(counts[fen] ?: frequency[fen] ?: 0)+1
-                            db.execSQL("UPDATE played SET counted=1 WHERE rowid=?",arrayOf(row))
-                        }
-                        val matches=answers.filter { it.move==move }
-                        // A played alternative only reviews that move. A deviation
-                        // brings the main response back, not every unplayed alternative.
-                        if(matches.isEmpty() && selection.any { "$it|$fen|$move" in disabled })continue
-                        val grade=matches.ifEmpty { answers.sortedBy { it.role=="alternative" }.distinctBy { it.rep } }
-                        for(card in grade) {
-                            if(row<=heads.getValue(card.rep))continue
-                            val old=updates[card.key] ?: progress[card.key]
-                            if(old!=null && old.last>=at)continue
-                            updates[card.key]=ReviewSchedule.next(old,at,matches.isNotEmpty())
+                store.withLazySource { source ->
+                    val covered=hashMapOf<String,Map<String,String>>()
+                    db.rawQuery("SELECT rowid,at,fen,move,counted FROM played WHERE rowid>? ORDER BY at,rowid",arrayOf(start.toString())).use { rows ->
+                        while(rows.moveToNext()){
+                            val row=rows.getLong(0)
+                            val at=rows.getLong(1)
+                            val fen=rows.getString(2)
+                            val move=rows.getString(3)
+                            val answers=byFen[fen] ?: continue
+                            if(rows.getInt(4)==0) {
+                                counts[fen]=(counts[fen] ?: frequency[fen] ?: 0)+1
+                                db.execSQL("UPDATE played SET counted=1 WHERE rowid=?",arrayOf(row))
+                            }
+                            val matches=answers.filter { it.move==move }
+                            // A played alternative only reviews that move. A deviation
+                            // brings the main response back, not every unplayed alternative.
+                            if(matches.isEmpty() && (selection.any { "$it|$fen|$move" in disabled } ||
+                                    move in covered.getOrPut(fen) { bookReplies(source(),answers) }))continue
+                            val grade=matches.ifEmpty { answers.sortedBy { it.role=="alternative" }.distinctBy { it.rep } }
+                            for(card in grade) {
+                                if(row<=heads.getValue(card.rep))continue
+                                val old=updates[card.key] ?: progress[card.key]
+                                if(old!=null && old.last>=at)continue
+                                updates[card.key]=ReviewSchedule.next(old,at,matches.isNotEmpty())
+                            }
                         }
                     }
                 }
@@ -271,6 +291,7 @@ internal class OpeningTrainer(private val store:RepertoireStore, folder:File,
         return result.put("token",token()).put("name",card.name).put("fen",card.before.fen)
             .put("answer",card.move).put("san",card.san).put("rep",card.rep)
             .put("reps",JSONArray(question.cards.map { it.rep }.distinct())).put("answers",answers)
+            .put("bookReplies",JSONObject(store.withLazySource { bookReplies(it(),question.cards) }))
             .put("new",answers.getJSONObject(0).getBoolean("new")).put("pace",JSONArray(pace))
             .put("root",root.fen).put("moves",JSONArray(route.map { it.uci })).put("last",card.before.uci)
     }

@@ -209,6 +209,7 @@
       if(!move.own)return '';
       if(move.personalLabel==='main')return '<span class="rep-badge active">Main</span>';
       if(move.badChoice)return '<span class="rep-badge info">Informational</span>';
+      if(!move.theory && move.kind==='model_game' && api.trainingIds?.())return '<span class="rep-badge">Model game</span>';
       if(!move.theory)return '';
       if(move.recommendation==='main' || move.recommendation==='unassigned' || move.recommendation==='reply')return '';
       if(move.recommendation==='alternative')return '<span class="rep-badge optional">Alternative</span>';

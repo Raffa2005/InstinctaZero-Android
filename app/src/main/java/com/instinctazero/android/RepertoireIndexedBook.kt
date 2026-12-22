@@ -33,6 +33,14 @@ internal class RepertoireIndexedBook(private val db:SQLiteDatabase,private val r
             for(fen in chunk)shared?.put(rep,fen,positions[fen]?.active==true)
         }
     }
+    // Coverage and recall targets are different: examples and legal re-entries
+    // can be played without becoming compulsory answers or activating a new line.
+    fun coveredReply(edge:Edge):Boolean {
+        if(!edge.active && edge.kind!="model_game")return false
+        val label=adjustments(edge.before)[edge.uci]?.kind
+        if(label=="information" || label=="refutation" || transition(edge.before,edge.uci)==Transition.BLOCKED)return false
+        return !badChoice(edge.before,edge.uci)
+    }
     private fun at(fen:String):Position? { facts(listOf(fen));return positions[fen] }
     fun active(fen:String):Boolean { check();return shared?.get(rep,fen) ?: (at(fen)?.active==true) }
     fun prepareHistory(history:List<String>) { facts(history) }
